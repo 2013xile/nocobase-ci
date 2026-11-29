@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import test from 'node:test';
@@ -11,6 +13,21 @@ const smokePath = path.join(root, '.github/nocobase3/verify-create-app/action.ym
 const workflow = readFileSync(workflowPath, 'utf8');
 const checkout = readFileSync(checkoutPath, 'utf8');
 const smoke = readFileSync(smokePath, 'utf8');
+
+test('selects the root linter from the Pro checkout', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'pro-root-lint-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const block = workflow.match(/^          if \(\(\$\{#root_files\[@\]\}\)\); then\n[\s\S]*?^          fi$/mu);
+  assert.ok(block, 'expected the changed root files step');
+  const script = `pnpm() { printf '%s\\n' "$@"; }; root_files=("file with spaces.ts");\n${block[0]}`;
+  const args = () => execFileSync('bash', ['-eu', '-c', script], { cwd: dir, encoding: 'utf8' }).trim().split('\n');
+  assert.deepEqual(args(), ['exec', 'eslint', '--no-warn-ignored', '--max-warnings', '0', '--', 'file with spaces.ts']);
+  writeFileSync(path.join(dir, 'oxlint.config.ts'), '');
+  assert.deepEqual(args(), [
+    'exec', 'oxlint', '--disable-nested-config', '--type-aware', '--deny-warnings',
+    '--no-error-on-unmatched-pattern', '--', 'file with spaces.ts',
+  ]);
+});
 
 const expectedInputs = [
   'request_id',

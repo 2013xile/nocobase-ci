@@ -153,7 +153,11 @@ jobs:
           done < <(git diff --name-only --diff-filter=ACMR -z "$BASE_SHA" "$HEAD_SHA")
 
           if ((${#root_files[@]})); then
-            pnpm exec eslint --no-warn-ignored --max-warnings 0 -- "${root_files[@]}"
+            if [[ -f oxlint.config.ts ]]; then
+              pnpm exec oxlint --disable-nested-config --type-aware --deny-warnings --no-error-on-unmatched-pattern -- "${root_files[@]}"
+            else
+              pnpm exec eslint --no-warn-ignored --max-warnings 0 -- "${root_files[@]}"
+            fi
           fi
 
           pnpm --filter "[$BASE_SHA]" --if-present lint
