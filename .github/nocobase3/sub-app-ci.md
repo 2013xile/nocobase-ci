@@ -39,7 +39,32 @@ Trusted helpers come from this CI repository, never from the application checkou
 Do not copy Studio's runtime-change skip logic: pure CI/docs acceptance PRs also
 need Preview. Explicit source repository and head SHA reach every Studio report/deploy.
 
-The archive verifier reads complete tar/gzip without extraction and validates source name/version, tenant protocol and Linux x64/glibc/Node 24 metadata. It discovers Portal packages from the archive application's direct dependencies and optional dependencies, inspecting installed packages and declared `file:` vendor copies for `nocobase.portal` metadata, as the deployment scanner does. It validates Portal identity, declaration consistency and nonempty production `./server`, `./client` and `./portal` export targets without executing package code. Names, scopes, output paths and Portal counts are not fixed: an equipment-only build, customer-defined Portals and zero-Portal builds are valid. Unreferenced packages and packages without Portal metadata (including Portal helper libraries) do not count; absent optional dependencies are allowed, but missing required manifests and malformed declarations fail validation.
+The complete gate is `bash .github/nocobase3/check-sub-app-archive.sh sub-app`:
+trusted static safety validation, then
+`pnpm run check:portal-archive storage/exports/dist.tar.gz` in the exact source
+checkout, then another safety validation and comparison of the metadata and SHA256.
+Missing or failing project commands and changed archives fail the job. There is
+no optional execution, downloaded checker, fallback schema or archived code import.
+
+The Python verifier reads complete tar/gzip without extraction. It owns source
+name/version, tenant protocol, Linux x64/glibc/Node 24, required deployment files,
+dependency structure and package identity. Present installed/vendor copies must
+agree on opaque package metadata; CI does not interpret its plugin fields. Vendored
+dependencies use `file:vendor/<dependency-name>` (an optional `./` is accepted),
+matching the build and project checker. Alternate vendor aliases fail closed so
+they cannot hide a package from the project checker. Missing optional dependencies
+are allowed; missing required manifests and malformed package metadata are not.
+The summary reports present `dependencies`, not a purported portal count.
+
+The project owns the locked framework parser, registered portal inventory,
+root/dependency correspondence, duplicate keys, declaration consistency and the
+actual files promised by published exports. It scans direct and packaged optional
+dependencies, including both copies, and rejects unregistered portals. CI does
+not maintain a second portal schema, icon list, export-condition resolver or fixed
+set of portal names. Zero-portal builds still run the project command.
+
+Main's browser/CLI business upload receiver is separate from Studio Preview's
+upload receiver; neither replaces this mandatory source-project check.
 
 Symlinks, unsafe hardlinks, escapes, special files, duplicate entries and runtime state are rejected. Quality discards the archive; Preview rebuilds and stages outside source, then uploads directly. No public Artifact or application cache.
 
@@ -47,6 +72,29 @@ Public CI logs still have exposure risk. Step env is not a filesystem sandbox:
 build code and Studio CLI state share runner storage. The user accepted this existing
 runner-native boundary; do not claim isolation or add another container architecture.
 Cleanup cannot promise execution after a VM is forcibly killed.
+
+## Project-check rollout
+
+1. Land the project command, script and tests on the child's main first. PR #65
+   supplied them at `bc4ec2f7168f505687b11fdf2fd7ba3c9a727e37`. Verify the actual
+   main merge with scoped tests, a real Linux archive and negative variants;
+   an earlier PR-head artifact does not verify the merge.
+2. Review the CI change in the authoritative `chenos/nocobase-ci` and fixed
+   Preview `2013xile/nocobase-ci`. After approval, merge and fast-forward only
+   the approved quality copy `cgyrock/nocobase-ci`; never force-push or expand
+   the pool. Check the executed commits and keep shared helpers byte-identical.
+3. Affected source PRs merge current main normally and trigger new Bot requests.
+   Do not cherry-pick the checker into a maintained PR list, fetch it from another
+   branch at runtime, or skip it for old heads. Old heads fail the mandatory command.
+4. Record source and workflow SHAs, quality/Preview runs, archive digest and actual
+   deployment SHA separately. Known business PRs are acceptance samples, not an
+   allowlist. Do not merge business PRs, promote a Draft or reset Preview data.
+
+The schema/export negative tests now belong to the project's
+`portal-package-declaration.test.ts` and `portal-archive.test.ts`. CI keeps generic
+safety negatives and process-level tests for invocation, nonzero exits and archive
+mutation. A process double passing is not proof of the product parser or a live
+deployment. General-purpose Pro receive-path gaps remain separate work.
 
 ## Rollout: do not merge/deploy a half-configured Bot
 
