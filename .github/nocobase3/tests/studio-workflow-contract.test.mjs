@@ -10,7 +10,7 @@ const proWorkflow = readFileSync(path.join(root, '.github/workflows/nocobase3-pr
 
 // The check names nocobase-bot mirrors onto nocobase/studio from this workflow (STUDIO_CI_CHECK_NAMES there). The others
 // run in studio-quality.yml of the CI repository pool.
-const expectedJobs = ['Preview', 'Installer smoke', 'Dist'];
+const expectedJobs = ['Preview', 'Dist'];
 
 function job(id) {
   const start = workflow.indexOf(`\n  ${id}:\n`);
@@ -38,7 +38,6 @@ test('keeps only the check jobs that need its secrets, and their events', () => 
   const names = [...workflow.matchAll(/^  ([a-z][a-z0-9-]*):\n    name: (.+)$/gmu)].map(([, , name]) => name);
   assert.deepEqual(names, expectedJobs);
   assert.match(job('preview'), /if: \$\{\{ inputs\.event_name == 'pull_request' \}\}/u);
-  assert.match(job('installer-smoke'), /if: \$\{\{ inputs\.event_name == 'pull_request' \}\}/u);
   assert.match(
     job('dist'),
     /if: \$\{\{ inputs\.event_name == 'push' && \(inputs\.target_branch == 'dev' \|\| inputs\.target_branch == 'main'\) \}\}/u,
@@ -47,16 +46,14 @@ test('keeps only the check jobs that need its secrets, and their events', () => 
 
 test('checks out only nocobase/studio through the shared checkout action', () => {
   const checkouts = [...workflow.matchAll(/uses: \.\/\.github\/nocobase3\/checkout\n        with:\n          repository: (.+)\n          path: (.+)\n/gu)];
-  assert.equal(checkouts.length, 3);
+  assert.equal(checkouts.length, 2);
   assert.ok(checkouts.every(([, repository, directory]) => repository === 'studio' && directory === 'studio'));
   assert.equal([...workflow.matchAll(/merge-pull-request: 'false'/gu)].length, 1);
   assert.match(job('preview'), /merge-pull-request: 'false'/u);
 });
 
 test('gives the deployment secret only to the preview', () => {
-  for (const id of ['dist', 'installer-smoke']) {
-    assert.doesNotMatch(job(id), /secrets\.(?!NOCOBASE_APP_PRIVATE_KEY|PRO_NPM_TOKEN)/u, id);
-  }
+  assert.doesNotMatch(job('dist'), /secrets\.(?!NOCOBASE_APP_PRIVATE_KEY|PRO_NPM_TOKEN)/u);
   assert.doesNotMatch(workflow, /\bssh\b/u);
   assert.doesNotMatch(workflow, /^ {6}NB_STUDIO_API_KEY:/mu);
 });
@@ -140,15 +137,4 @@ test('sets up Node.js before installing the nb-studio CLI, which carries no Node
   const node = source.indexOf('      - name: Set up Node.js\n');
   const cli = source.indexOf('      - name: Install the nb-studio CLI\n');
   assert.ok(node !== -1 && cli !== -1 && node < cli);
-});
-
-test("installs the pull request's own Studio CE build with its own installer, and publishes nothing", () => {
-  const source = job('installer-smoke');
-  assert.match(source, /run: pnpm build:image --edition studio-ce --target linux-x64 --source-ref HEAD --out "\$RUNNER_TEMP\/studio-image"\n/u);
-  assert.match(source, /load: true\n          tags: studio-ce-smoke:pr-\$\{\{ inputs\.pr_number \}\}\n/u);
-  assert.match(source, /STUDIO_IMAGE: studio-ce-smoke:pr-\$\{\{ inputs\.pr_number \}\}\n        run: node scripts\/get-studio\/smoke\.mjs\n/u);
-  assert.doesNotMatch(source, /docker\/login-action|push: true|^\s+outputs:/mu);
-  const gate = source.indexOf('      - name: Decide whether to run the smoke test\n');
-  assert.ok(source.indexOf('uses: ./.github/nocobase3/checkout') < gate);
-  assert.ok(gate < source.indexOf('      - name: Configure private npm read access\n'));
 });
