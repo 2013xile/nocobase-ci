@@ -19,6 +19,8 @@ run-name: studio-ci:${{ inputs.request_id }}
 #   branch of that name while that branch exists with an open pull request or none at all
 #   (`.github/nocobase3/studio-framework`, which says which in the job summary), and against the committed pointer
 #   otherwise.
+# - Pull requests that change what the one-command installer or the Studio CE image depends on: `Installer smoke`,
+#   which builds the pull request's Studio CE image and installs it for real with the pull request's installer.
 # - Pushes to `dev` and `main`: `Dist`, which builds the `nb-studio` and `nocobase-runner` tarballs as a check. The image
 #   built by studio-image.yml carries the universal packages Studio's own build packs; this job only proves the
 #   per-platform tarballs build, and keeps them as artifacts for three days. Pushes always use the committed pointer.
@@ -244,6 +246,149 @@ jobs:
         env:
           NB_STUDIO_API_KEY: ${{ secrets.NB_STUDIO_API_KEY }}
         run: nb-studio build status --app "$APP_ID" --repository "$REPOSITORY" --sha "$HEAD_SHA" --state failed --logs "$LOGS"
+
+  # The one-command installer's smoke test (scripts/get-studio/smoke.mjs and "Smoke test" in its README): the pull
+  # request's Studio CE for linux/amd64, built as the release builds it, loaded into Docker and installed for real by the
+  # pull request's installer, which is then run again and uninstalled. It catches a Studio change that breaks the
+  # installer, such as a framework update that makes Studio refuse one of its requests, before it merges; the release
+  # runs the same test again before it tags anything. `pnpm build:image` builds the committed framework pointer, not a
+  # framework branch of the same name. A pull request that changes nothing the installer or the image depends on, or
+  # whose source has no smoke test yet, passes at once.
+  installer-smoke:
+    name: Installer smoke
+    if: ${{ inputs.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      NODE_OPTIONS: --max-old-space-size=6144
+    steps:
+      - name: Check out trusted CI helpers
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/nocobase3
+
+      - name: Check out fixed source snapshot
+        uses: ./.github/nocobase3/checkout
+        with:
+          repository: studio
+          path: studio
+          app-id: ${{ vars.NOCOBASE_APP_ID }}
+          private-key: ${{ secrets.NOCOBASE_APP_PRIVATE_KEY }}
+          request-id: ${{ inputs.request_id }}
+          event-name: ${{ inputs.event_name }}
+          head-sha: ${{ inputs.head_sha }}
+          base-sha: ${{ inputs.base_sha }}
+          target-branch: ${{ inputs.target_branch }}
+          pr-number: ${{ inputs.pr_number }}
+          skip-label: ${{ inputs.skip_label }}
+
+      - name: Decide whether to run the smoke test
+        id: gate
+        working-directory: studio
+        env:
+          BASE_SHA: ${{ inputs.base_sha }}
+          HEAD_SHA: ${{ inputs.head_sha }}
+        run: |
+          skip() {
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "### Installer smoke skipped" >> "$GITHUB_STEP_SUMMARY"
+            echo "$1" >> "$GITHUB_STEP_SUMMARY"
+            echo "Installer smoke skipped: $1"
+          }
+          if [ ! -f scripts/get-studio/smoke.mjs ]; then
+            skip 'The source has no scripts/get-studio/smoke.mjs.'
+            exit 0
+          fi
+          base=$(git merge-base "$BASE_SHA" "$HEAD_SHA")
+          changed=$(git diff --name-only "$base" "$HEAD_SHA" \
+            | grep -E '^(vendor/nocobase3$|scripts/get-studio/|server/|database/|packages/|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.pnpmfile\.cjs$|Dockerfile|scripts/(build-image|prepare-edition|check-image-edition|edition-composition)\.mjs$)' \
+            || true)
+          if [ -z "$changed" ]; then
+            skip 'It changes nothing the installer or the Studio CE image depends on.'
+            exit 0
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
+      - name: Set up pnpm
+        if: ${{ steps.gate.outputs.skip != 'true' }}
+        uses: pnpm/action-setup@v4
+        with:
+          package_json_file: studio/package.json
+          run_install: false
+
+      - name: Set up Node.js
+        if: ${{ steps.gate.outputs.skip != 'true' }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Configure private npm read access
+        if: ${{ steps.gate.outputs.skip != 'true' }}
+        env:
+          PRO_NPM_TOKEN: ${{ secrets.PRO_NPM_TOKEN }}
+        run: |
+          if [ -z "$PRO_NPM_TOKEN" ]; then
+            echo "::error::PRO_NPM_TOKEN must grant read access to pkg-v3.nocobase.com."
+            exit 1
+          fi
+          umask 077
+          printf '%s\n' \
+            '@nocobase:registry=https://pkg-v3.nocobase.com/' \
+            "//pkg-v3.nocobase.com/:_authToken=$PRO_NPM_TOKEN" \
+            > "$RUNNER_TEMP/studio-npmrc"
+
+      # The release's own build of an edition: an isolated checkout of the commit, a frozen install, dist/ and the
+      # Dockerfile in RUNNER_TEMP/studio-image.
+      - name: Build Studio CE dist
+        if: ${{ steps.gate.outputs.skip != 'true' }}
+        working-directory: studio
+        env:
+          NPM_CONFIG_USERCONFIG: ${{ runner.temp }}/studio-npmrc
+          TMPDIR: ${{ runner.temp }}
+        run: pnpm build:image --edition studio-ce --target linux-x64 --source-ref HEAD --out "$RUNNER_TEMP/studio-image"
+
+      - name: Remove private npm credentials
+        if: ${{ always() }}
+        run: rm -f "$RUNNER_TEMP/studio-npmrc"
+
+      # The smoke test runs Studio, PostgreSQL and Gitea next to the build, and builds the first project's application.
+      - name: Free disk space
+        if: ${{ steps.gate.outputs.skip != 'true' }}
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Set up Docker Buildx
+        if: ${{ steps.gate.outputs.skip != 'true' }}
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build the Studio CE image
+        if: ${{ steps.gate.outputs.skip != 'true' }}
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ runner.temp }}/studio-image
+          file: ${{ runner.temp }}/studio-image/Dockerfile
+          platforms: linux/amd64
+          build-args: |
+            DIST=prebuilt
+            EDITION=studio-ce
+            SOURCE_REVISION=${{ inputs.head_sha }}
+          load: true
+          tags: studio-ce-smoke:pr-${{ inputs.pr_number }}
+          provenance: false
+          sbom: false
+
+      # NODE_OPTIONS is the build's; the installer's own Node.js processes need no larger heap.
+      - name: Run the installer smoke test
+        if: ${{ steps.gate.outputs.skip != 'true' }}
+        working-directory: studio
+        timeout-minutes: 60
+        env:
+          CI: true
+          NODE_OPTIONS: ''
+          STUDIO_IMAGE: studio-ce-smoke:pr-${{ inputs.pr_number }}
+        run: node scripts/get-studio/smoke.mjs
 
   # What Studio serves to its install script, to runners and to `nb-studio update`: the `nb-studio` CLI and the runner,
   # `nocobase-runner` (from the framework source in vendor/nocobase3), as standalone tarballs for every platform, each
