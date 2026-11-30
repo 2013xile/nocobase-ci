@@ -2,6 +2,8 @@ import gzip
 import importlib.util
 import io
 import json
+import os
+import subprocess
 from pathlib import Path
 import tarfile
 import tempfile
@@ -32,7 +34,7 @@ class ArchiveTests(unittest.TestCase):
         prefix = f"dist/{'node_modules' if installed else 'vendor'}/{name}"
         self.meta.setdefault("dependencies", {})[name] = "1.0.0" if installed else f"file:./vendor/{name}"
         manifest = {"name": name, "version": "1.0.0", "nocobase": {
-            "portal": {"schemaVersion": 1, "locales": {"en-US": {"title": "Meeting"}}}},
+            "title": {"en-US": "Meeting"}, "portal": {"key": "meeting", "icon": "LayoutGrid", "tone": 1}},
             "exports": {entry: {"types": f"./lib/{file}.d.ts", "import": f"./lib/{file}.js"}
                         for entry, file in [("./server", "backend"), ("./client", "frontend"), ("./portal", "portal")]}}
         self.files[f"{prefix}/package.json"] = json.dumps(manifest).encode()
@@ -59,17 +61,17 @@ class ArchiveTests(unittest.TestCase):
     def test_complete(self):
         self.pack()
         result = validator.validate_archive(self.root)
-        self.assertEqual(result["portals"], 1)
+        self.assertEqual(result["dependencies"], 1)
         self.assertEqual(result["version"], "0.2.3")
         self.assertEqual(len(result["sha256"]), 64)
 
     def test_accepts_zero_portals_and_ignores_unreferenced_packages(self):
         self.meta["dependencies"] = {}
         self.pack()
-        self.assertEqual(validator.validate_archive(self.root)["portals"], 0)
+        self.assertEqual(validator.validate_archive(self.root)["dependencies"], 0)
         self.files = {name: body for name, body in self.files.items() if not name.startswith("dist/vendor/")}
         self.pack()
-        self.assertEqual(validator.validate_archive(self.root)["portals"], 0)
+        self.assertEqual(validator.validate_archive(self.root)["dependencies"], 0)
 
     def test_counts_declared_packages_not_names_or_legacy_ids(self):
         self.add_portal("@nocobase/app-portal-equipment")
@@ -78,14 +80,14 @@ class ArchiveTests(unittest.TestCase):
         self.meta["dependencies"]["@nocobase/app-portal-kit"] = "1.0.0"
         self.files["dist/node_modules/@nocobase/app-portal-kit/package.json"] = b'{"name":"@nocobase/app-portal-kit"}'
         self.pack()
-        self.assertEqual(validator.validate_archive(self.root)["portals"], 3)
+        self.assertEqual(validator.validate_archive(self.root)["dependencies"], 4)
 
     def test_accepts_equipment_as_only_portal(self):
         self.meta["dependencies"] = {}
         self.files = {name: body for name, body in self.files.items() if not name.startswith("dist/vendor/")}
         self.add_portal("@nocobase/app-portal-equipment")
         self.pack()
-        self.assertEqual(validator.validate_archive(self.root)["portals"], 1)
+        self.assertEqual(validator.validate_archive(self.root)["dependencies"], 1)
 
     def test_validates_portal_hardlinks(self):
         key = f"{self.portal_prefix}/lib/backend.js"
@@ -94,7 +96,7 @@ class ArchiveTests(unittest.TestCase):
         link.type = tarfile.LNKTYPE
         link.linkname = f"{self.portal_prefix}/lib/frontend.js"
         self.pack(link)
-        self.assertEqual(validator.validate_archive(self.root)["portals"], 1)
+        self.assertEqual(validator.validate_archive(self.root)["dependencies"], 1)
         installed = f"dist/node_modules/{self.portal_name}/package.json"
         link.name = installed
         link.linkname = f"{self.portal_prefix}/package.json"
@@ -102,7 +104,7 @@ class ArchiveTests(unittest.TestCase):
         for file in ["backend", "frontend", "portal"]:
             self.files[f"dist/node_modules/{self.portal_name}/lib/{file}.js"] = b"fixture"
         self.pack(link)
-        self.assertEqual(validator.validate_archive(self.root)["portals"], 1)
+        self.assertEqual(validator.validate_archive(self.root)["dependencies"], 1)
 
     def test_rejects_missing_empty_and_oversized_manifests(self):
         key = f"{self.portal_prefix}/package.json"
@@ -115,22 +117,52 @@ class ArchiveTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     validator.validate_archive(self.root)
 
-    def test_rejects_malformed_portal_declarations(self):
-        for portal in [None, [], {}, {"schemaVersion": 2, "locales": {}},
-                       {"schemaVersion": True, "locales": {}},
-                       {"schemaVersion": 1, "locales": []},
-                       {"schemaVersion": 1, "locales": {"en-US": {"title": " "}}}]:
+    def test_leaves_plugin_schema_and_exports_to_the_required_project_check(self):
+        # This is not protocol acceptance: the complete gate also runs the project.
+        for portal in [None, [], {}, {"key": "meeting", "icon": "LayoutGrid", "tone": 1},
+                       {"futurePluginContract": {"revision": 7}}]:
             with self.subTest(portal=portal):
-                self.update_portal(lambda manifest: manifest.update(nocobase={"portal": portal}))
+                self.update_portal(lambda manifest: manifest.update(nocobase={"portal": portal}, exports={}))
                 self.pack()
-                with self.assertRaises(ValueError):
-                    validator.validate_archive(self.root)
+                self.assertEqual(validator.validate_archive(self.root)["dependencies"], 1)
 
     def test_rejects_conflicting_installed_and_vendor_declarations(self):
         key = f"dist/node_modules/{self.portal_name}/package.json"
         self.files[key] = json.dumps({"name": self.portal_name}).encode()
         self.pack()
         with self.assertRaisesRegex(ValueError, "Conflicting"):
+            validator.validate_archive(self.root)
+
+    def test_rejects_opaque_metadata_conflicts_without_interpreting_plugin_fields(self):
+        original = json.loads(self.files[f"{self.portal_prefix}/package.json"])
+        installed = f"dist/node_modules/{self.portal_name}/package.json"
+        for field, value in [("version", "2.0.0"), ("displayName", "Different"),
+                             ("description", "Different"), ("nocobase", {"futureField": 1}),
+                             ("nocobase", {**original["nocobase"], "portal": {
+                                 **original["nocobase"]["portal"], "tone": True}})]:
+            with self.subTest(field=field, value=value):
+                self.files[installed] = json.dumps({**original, field: value}).encode()
+                self.pack()
+                with self.assertRaisesRegex(ValueError, "Conflicting"):
+                    validator.validate_archive(self.root)
+
+    def test_rejects_nonobject_package_metadata(self):
+        for value in [None, [], "metadata", 1]:
+            with self.subTest(value=value):
+                self.update_portal(lambda manifest: manifest.update(nocobase=value))
+                self.pack()
+                with self.assertRaisesRegex(ValueError, "Invalid nocobase metadata"):
+                    validator.validate_archive(self.root)
+
+    def test_rejects_alternate_vendor_paths_that_the_project_does_not_scan(self):
+        alternate = "dist/vendor/@customer/alias"
+        for name, body in list(self.files.items()):
+            if name.startswith(self.portal_prefix + "/"):
+                self.files[name.replace(self.portal_prefix, alternate, 1)] = body
+                del self.files[name]
+        self.meta["dependencies"][self.portal_name] = "file:vendor/@customer/alias"
+        self.pack()
+        with self.assertRaisesRegex(ValueError, "noncanonical vendored dependency path"):
             validator.validate_archive(self.root)
 
     def test_rejects_bad_dependency_paths_and_types(self):
@@ -146,44 +178,22 @@ class ArchiveTests(unittest.TestCase):
     def test_validates_optional_dependencies_when_present(self):
         self.meta["optionalDependencies"] = {"optional-native-addon": "1.0.0"}
         self.pack()
-        self.assertEqual(validator.validate_archive(self.root)["portals"], 1)
+        self.assertEqual(validator.validate_archive(self.root)["dependencies"], 1)
         prefix = self.add_portal("@customer/optional", installed=True)
         self.meta["optionalDependencies"]["@customer/optional"] = self.meta["dependencies"].pop("@customer/optional")
         self.pack()
-        self.assertEqual(validator.validate_archive(self.root)["portals"], 2)
-        del self.files[f"{prefix}/lib/portal.js"]
+        self.assertEqual(validator.validate_archive(self.root)["dependencies"], 2)
+        self.files[f"{prefix}/package.json"] = b"invalid"
         self.pack()
         with self.assertRaises(ValueError):
             validator.validate_archive(self.root)
 
-    def test_uses_production_exports_without_requiring_development_or_types(self):
-        self.update_portal(lambda manifest: manifest["exports"].update({
-            "./server": {"types": "./src/server.d.ts", "development": "./src/server.ts",
-                         "node": {"import": "./lib/backend.js"}},
-            "./client": {"browser": "./lib/frontend.js", "default": "./not-used.js"},
-            "./portal": {"import": "./lib/portal.js", "require": "./not-used.cjs"}}))
-        self.pack()
-        self.assertEqual(validator.validate_archive(self.root)["portals"], 1)
-
-    def test_rejects_directory_in_place_of_portal_entry(self):
-        key = f"{self.portal_prefix}/lib/portal.js"
+    def test_rejects_directory_in_place_of_dependency_manifest(self):
+        key = f"{self.portal_prefix}/package.json"
         del self.files[key]
         directory = tarfile.TarInfo(key)
         directory.type = tarfile.DIRTYPE
         self.pack(directory)
-        with self.assertRaises(ValueError):
-            validator.validate_archive(self.root)
-
-    def test_rejects_missing_empty_or_unsafe_exports(self):
-        for target in [None, {}, {"types": "./lib/portal.d.ts"}, "./missing.js", "./../escape", "/absolute", "./lib//portal.js", "./lib\\portal.js"]:
-            with self.subTest(target=target):
-                self.update_portal(lambda manifest: manifest["exports"].update({"./portal": target}))
-                self.pack()
-                with self.assertRaises(ValueError):
-                    validator.validate_archive(self.root)
-        self.update_portal(lambda manifest: manifest["exports"].update({"./portal": "./lib/portal.js"}))
-        self.files[f"{self.portal_prefix}/lib/portal.js"] = b""
-        self.pack()
         with self.assertRaises(ValueError):
             validator.validate_archive(self.root)
 
@@ -193,7 +203,7 @@ class ArchiveTests(unittest.TestCase):
         link.type = tarfile.LNKTYPE
         link.linkname = "dist/shared"
         self.pack(link)
-        self.assertEqual(validator.validate_archive(self.root)["portals"], 1)
+        self.assertEqual(validator.validate_archive(self.root)["dependencies"], 1)
         for target in ["dist/link", "Dockerfile", "dist/missing", "../escape", "/host-secret", "dist/./shared"]:
             with self.subTest(target=target):
                 link.linkname = target
@@ -220,16 +230,10 @@ class ArchiveTests(unittest.TestCase):
                     validator.validate_archive(self.root)
                 target[key] = old
 
-    def test_rejects_missing_portal_and_wrong_portal_identity(self):
-        key = f"{self.portal_prefix}/lib/backend.js"
-        del self.files[key]
+    def test_rejects_wrong_dependency_identity_without_plugin_metadata(self):
+        self.update_portal(lambda manifest: manifest.update(name="wrong", nocobase={}))
         self.pack()
-        with self.assertRaises(ValueError):
-            validator.validate_archive(self.root)
-        self.files[key] = b"fixture"
-        self.update_portal(lambda manifest: manifest.update(name="wrong"))
-        self.pack()
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "Wrong dependency identity"):
             validator.validate_archive(self.root)
 
     def test_paths_links_specials_duplicates_and_runtime_state(self):
@@ -263,6 +267,58 @@ class ArchiveTests(unittest.TestCase):
         self.archive.write_bytes(raw[:-12])
         with self.assertRaises((ValueError, EOFError, gzip.BadGzipFile, tarfile.TarError)):
             validator.validate_archive(self.root)
+
+    def run_gate(self, command="exit 0"):
+        # A process double verifies orchestration, not the application's schema.
+        bin_dir = Path(self.temp.name) / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        pnpm = bin_dir / "pnpm"
+        pnpm.write_text("#!/usr/bin/env bash\nset -euo pipefail\n"
+                        "test \"$*\" = 'run check:portal-archive storage/exports/dist.tar.gz'\n"
+                        "test -f package.json\ntest -f storage/exports/dist.tar.gz\n"
+                        "printf '%s\\n' \"$PWD\" > project-check-called\n" + command + "\n")
+        pnpm.chmod(0o700)
+        env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+        return subprocess.run(
+            ["bash", str(Path(__file__).parents[1] / "check-sub-app-archive.sh"), str(self.root)],
+            env=env, text=True, capture_output=True, timeout=15)
+
+    def test_gate_runs_project_command_on_the_archive_in_the_source_checkout(self):
+        self.pack()
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(Path((self.root / "project-check-called").read_text().strip()).resolve(), self.root.resolve())
+        self.assertIn('"sha256":', result.stdout)
+
+    def test_gate_propagates_missing_or_failing_project_command(self):
+        self.pack()
+        for status in (1, 23, 127):
+            with self.subTest(status=status):
+                result = self.run_gate(f"exit {status}")
+                self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+                self.assertNotIn('"sha256":', result.stdout)
+
+    def test_gate_checks_generic_safety_before_running_project_code(self):
+        self.pack(tarfile.TarInfo("../escape"))
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.root / "project-check-called").exists())
+
+    def test_gate_rejects_archive_mutation_by_a_successful_project_command(self):
+        self.pack()
+        result = self.run_gate("printf 'not an archive' > storage/exports/dist.tar.gz")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Child archive validation failed", result.stderr)
+
+    def test_gate_rejects_swapping_to_another_generically_valid_archive(self):
+        self.pack()
+        replacement = self.archive.read_bytes()
+        self.files["dist/another-file"] = b"another valid build"
+        self.pack()
+        (self.root / "replacement.tar.gz").write_bytes(replacement)
+        result = self.run_gate("cp replacement.tar.gz storage/exports/dist.tar.gz")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("project archive check changed the archive", result.stderr)
 
 if __name__ == "__main__":
     unittest.main()

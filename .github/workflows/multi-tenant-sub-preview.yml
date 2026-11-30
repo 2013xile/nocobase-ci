@@ -171,7 +171,7 @@ jobs:
         run: rm -f "$RUNNER_TEMP/sub-app-npmrc"
       - name: Validate child archive contents before staging
         if: ${{ steps.gate.outputs.skip == 'false' }}
-        run: python3 .github/nocobase3/validate-sub-app-archive.py sub-app
+        run: bash .github/nocobase3/check-sub-app-archive.sh sub-app
       - name: Stage the archive without following application escape links
         if: ${{ steps.gate.outputs.skip == 'false' }}
         env:

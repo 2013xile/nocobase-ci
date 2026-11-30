@@ -126,3 +126,14 @@ test('all multiline shell scripts parse without executing any build or deploymen
     assert.equal(result.status, 0, result.stderr);
   }
 });
+
+test('requires project checks before staging and acquiring deployment credentials', () => {
+  const check = step('Validate child archive contents before staging');
+  assert.match(check, /run: bash \.github\/nocobase3\/check-sub-app-archive\.sh sub-app/u);
+  assert.match(check, /if: \$\{\{ steps\.gate\.outputs\.skip == 'false' \}\}/u);
+  assert.doesNotMatch(check, /secrets\.|NB_STUDIO|continue-on-error|--if-present/u);
+  const start = workflow.indexOf(check);
+  assert.ok(workflow.indexOf('Remove private package configuration') < start);
+  assert.ok(start < workflow.indexOf('Stage the archive without following application escape links'));
+  assert.ok(start < workflow.indexOf('Create a fresh pre-deployment read token'));
+});

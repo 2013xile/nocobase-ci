@@ -9,7 +9,6 @@ import sys
 import tarfile
 
 PACKAGE_NAME = r"(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*"
-PACKAGE_PATH = re.compile(rf"dist/(?:vendor/|node_modules/){PACKAGE_NAME}/package\.json")
 NAME = "@nocobase/multi-tenant-sub-app"
 
 def read_manifest(files, name):
@@ -22,61 +21,25 @@ def read_manifest(files, name):
     return value
 
 
-def export_targets(value, conditions):
-    """Inspect runtime export declarations, never import application code."""
-    if isinstance(value, str):
-        return [value]
-    if isinstance(value, dict):
-        for condition, branch in value.items():
-            if condition in conditions:
-                return export_targets(branch, conditions)
-        return []
-    if isinstance(value, list):
-        return [target for branch in value for target in export_targets(branch, conditions)]
-    if value is None:
-        return []
-    raise ValueError("Invalid Portal export declaration")
-
-
-def validate_portal_files(files, manifest_path, manifest):
-    exports = manifest.get("exports")
-    if not isinstance(exports, dict):
-        raise ValueError(f"Missing Portal exports: {manifest_path}")
-    for entry in ("./server", "./client", "./portal"):
-        conditions = {"import", "default", "browser" if entry == "./client" else "node"}
-        targets = export_targets(exports.get(entry), conditions)
-        if not targets:
-            raise ValueError(f"Missing Portal runtime export {entry}: {manifest_path}")
-        for target in targets:
-            relative = target.removeprefix("./")
-            if (not target.startswith("./") or not relative or "\\" in relative
-                    or ".." in PurePosixPath(relative).parts
-                    or PurePosixPath(relative).as_posix() != relative
-                    or relative.startswith("/")):
-                raise ValueError(f"Unsafe Portal export: {target}")
-            name = f"{PurePosixPath(manifest_path).parent}/{relative}"
-            if files.get(name, (0, None))[0] == 0:
-                raise ValueError(f"Missing or empty Portal runtime entry: {name}")
-
-
-def validate_portals(metadata, files):
-    # Match the deployment scanner: root dependencies plus file: vendor copies,
-    # identified by nocobase.portal metadata, not package names or legacy portal ids.
+def validate_dependencies(metadata, files):
+    # Package structure and opaque metadata consistency are not plugin schemas.
+    # The source project owns portal parsing, registration and published exports.
     required = metadata.get("dependencies", {})
     optional = metadata.get("optionalDependencies", {})
     if not isinstance(required, dict) or not isinstance(optional, dict):
         raise ValueError("Invalid application dependencies")
-    portals = 0
+    dependencies = 0
     for name, spec in {**required, **optional}.items():
         if not re.fullmatch(PACKAGE_NAME, name) or not isinstance(spec, str):
             raise ValueError("Invalid application dependency")
         candidates = [f"dist/node_modules/{name}/package.json"]
         if spec.startswith("file:"):
             location = spec[5:].removeprefix("./")
-            candidate = f"dist/{location}/package.json"
-            if not location.startswith("vendor/") or not PACKAGE_PATH.fullmatch(candidate):
-                raise ValueError(f"Unsafe vendored dependency path: {spec}")
-            candidates.append(candidate)
+            # Both the build and its project checker use the package's own path.
+            # Do not let an alternate location hide a dependency from that check.
+            if location != f"vendor/{name}":
+                raise ValueError(f"Unsafe or noncanonical vendored dependency path: {spec}")
+            candidates.append(f"dist/{location}/package.json")
         present = [candidate for candidate in candidates if candidate in files]
         if not present:
             if name in optional:
@@ -85,34 +48,18 @@ def validate_portals(metadata, files):
         declarations = []
         for candidate in present:
             manifest = read_manifest(files, candidate)
-            nocobase = manifest.get("nocobase", {})
-            if not isinstance(nocobase, dict):
-                raise ValueError(f"Invalid nocobase metadata: {candidate}")
-            if "portal" not in nocobase:
-                declarations.append(None)
-                continue
-            portal = nocobase["portal"]
-            if (not isinstance(portal, dict) or set(portal) != {"schemaVersion", "locales"}
-                    or type(portal["schemaVersion"]) is not int or portal["schemaVersion"] != 1
-                    or not isinstance(portal["locales"], dict)):
-                raise ValueError(f"Invalid Portal declaration: {candidate}")
-            for locale, content in portal["locales"].items():
-                if (not re.fullmatch(r"[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*", locale)
-                        or not isinstance(content, dict) or set(content) - {"title", "description"}
-                        or any(not isinstance(text, str) for text in content.values())
-                        or ("title" in content and (not content["title"].strip()
-                            or "\n" in content["title"] or "\r" in content["title"]))):
-                    raise ValueError(f"Invalid Portal locales: {candidate}")
             if manifest.get("name") != name:
-                raise ValueError(f"Wrong Portal identity: {candidate}")
-            validate_portal_files(files, candidate, manifest)
-            declarations.append({"portal": portal, **{key: manifest.get(key) for key in
-                                 ("name", "version", "displayName", "description")}})
+                raise ValueError(f"Wrong dependency identity: {candidate}")
+            if not isinstance(manifest.get("nocobase", {}), dict):
+                raise ValueError(f"Invalid nocobase metadata: {candidate}")
+            # Compare serialized JSON to avoid Python treating true and 1 as equal.
+            declarations.append(json.dumps({key: manifest.get(key) for key in
+                                ("name", "version", "displayName", "description", "nocobase")},
+                                sort_keys=True))
         if any(declaration != declarations[0] for declaration in declarations):
-            raise ValueError(f"Conflicting installed and vendored Portal declarations: {name}")
-        if declarations[0] is not None:
-            portals += 1
-    return portals
+            raise ValueError(f"Conflicting installed and vendored package metadata: {name}")
+        dependencies += 1
+    return dependencies
 
 
 def validate_archive(source_root):
@@ -184,11 +131,11 @@ def validate_archive(source_root):
         raise ValueError("Wrong Linux x64 / glibc / Node 24 target")
     if metadata.get("nocobase", {}).get("relocatable") is not True:
         raise ValueError("Archive must be relocatable")
-    portals = validate_portals(metadata, files)
+    dependencies = validate_dependencies(metadata, files)
     with archive.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     return {"name": NAME, "version": metadata["version"], "target": {key: target[key] for key in ("platform", "arch", "libc", "nodeMajor")},
-            "entries": len(seen), "bytes": archive.stat().st_size, "sha256": digest, "portals": portals}
+            "entries": len(seen), "bytes": archive.stat().st_size, "sha256": digest, "dependencies": dependencies}
 
 if __name__ == "__main__":
     try:
