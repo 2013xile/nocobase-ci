@@ -929,18 +929,6 @@ jobs:
             ${{ secrets.ALI_DOCKER_REGISTRY }}/nocobase/nocobase:${{ needs.prepare-meta.outputs.imageTag }}
             ${{ secrets.ALI_DOCKER_REGISTRY }}/nocobase/nocobase:${{ needs.prepare-meta.outputs.uniqueImageTag }}
 
-      - name: Deploy NocoBase V2
-        env:
-          IMAGE_TAG: nocobase/nocobase:${{ needs.prepare-meta.outputs.imageTag }}
-        run: |
-          export APP_NAME=$(echo "$IMAGE_TAG" | cut -d ":" -f 2)
-          curl --retry 2 --location --request POST "${{ secrets.NOCOBASE_DEPLOY_HOST_V2 }}$APP_NAME" \
-            --header 'Content-Type: application/json' \
-            -d "{
-                \"tag\": \"$APP_NAME\",
-                \"dialect\": \"postgres\"
-            }"
-
   dispatch-e2e:
     if: ${{ always() && contains(fromJSON('["main","next","develop"]'), inputs.branch) && needs.assemble-image.result == 'success' }}
     runs-on: ubuntu-latest
