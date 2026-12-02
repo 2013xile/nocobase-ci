@@ -2,7 +2,7 @@ import { appendFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
-export const SUB_APP_REPOSITORY = 'nocobase/multi-tenant-sub-app';
+export const SUB_APP_REPOSITORY = 'nocobase/finder-smart-lab';
 // The public GitHub App /apps/nocobase, also the NOCOBASE_APP_ID client ID used by this CI repository.
 export const CHECK_APP_ID = 979192;
 export const QUALITY_CHECK_NAMES = ['Lint', 'Typecheck', 'Node tests', 'Client tests', 'Build'];

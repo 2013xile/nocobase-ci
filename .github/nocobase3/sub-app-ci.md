@@ -1,18 +1,18 @@
 # Multi-tenant child CI (pending rollout)
 
-This is a child-only integration for private `nocobase/multi-tenant-sub-app`.
+This is a child-only integration for private `nocobase/finder-smart-lab`.
 It does not change Studio, Pro, platform or other repository workflows, shared pool
 health, deployment infrastructure, timeout policy or organization budget.
 
 ## Contract and readiness
 
-- Quality: `multi-tenant-sub-quality.yml`, run prefix `multi-tenant-sub-quality`,
+- Quality: `finder-smart-lab-quality.yml`, run prefix `finder-smart-lab-quality`,
   source/annotation directory `sub-app`, main PRs and pushes.
 - Quality targets: only `chenos/nocobase-ci` and `cgyrock/nocobase-ci`;
   initial placement, rerequests and refused-dispatch reroutes fail closed outside them.
   Existing requests remain bound to their saved target/client for polling/cancel.
-- Preview: `multi-tenant-sub-preview.yml` in `2013xile/nocobase-ci` only.
-  Independent lane, `multi-tenant-sub-app-pr-<number>`, environment `preview`.
+- Preview: `finder-smart-lab-preview.yml` in `2013xile/nocobase-ci` only.
+  Independent lane, `finder-smart-lab-pr-<number>`, environment `preview`.
 - Five quality Checks: Lint, Typecheck, Node tests, Client tests, Build; Preview
   is a separate sixth Check. Check App is `nocobase` (`979192`).
 - Node 24, manifest-selected pnpm, frozen install, enabled postinstall and existing
@@ -23,7 +23,7 @@ health, deployment infrastructure, timeout policy or organization budget.
   Platform/Studio grants cannot mint child source, or vice versa.
 - Source tokens are revoked before source code executes; cleanup handles failures
   and cancellation. No arbitrary repository/path/workflow is accepted.
-- Fixed CI alone references `MULTI_TENANT_SUB_APP_NB_STUDIO_API_KEY`; never reuse,
+- Fixed CI alone references `FINDER_SMART_LAB_NB_STUDIO_API_KEY`; never reuse,
   overwrite or distribute Studio/platform Keys. Package credentials are temporary
   and mode-restricted. Do not put Studio credentials into either quality copy.
 

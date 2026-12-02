@@ -2,8 +2,8 @@ import { validateInputs, InputValidationError } from './validate-inputs.mjs';
 import { pathToFileURL } from 'node:url';
 
 export function validateSubAppInputs(input) {
-  if (input.repository !== 'multi-tenant-sub-app' || input.checkoutPath !== 'sub-app' || input.targetBranch !== 'main')
-    throw new InputValidationError('Only multi-tenant-sub-app in sub-app targeting main is permitted.');
+  if (input.repository !== 'finder-smart-lab' || input.checkoutPath !== 'sub-app' || input.targetBranch !== 'main')
+    throw new InputValidationError('Only finder-smart-lab in sub-app targeting main is permitted.');
   if (input.submodules !== undefined && input.submodules !== 'false')
     throw new InputValidationError('Child workflows do not fetch submodules.');
   validateInputs({ ...input, repository: undefined });

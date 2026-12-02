@@ -14,7 +14,7 @@ const ID = '00000000-0000-4000-8000-000000000001';
 const NEW = '00000000-0000-4000-8000-000000000002';
 const pull = () => ({
   state: 'open',
-  head: { sha: SHA, repo: { full_name: 'nocobase/multi-tenant-sub-app' } },
+  head: { sha: SHA, repo: { full_name: 'nocobase/finder-smart-lab' } },
   base: { ref: 'main' },
   labels: [],
 });
@@ -83,7 +83,7 @@ test('polls pending checks and succeeds without exposing its source-read credent
     log: (value) => logs.push(value),
     fetchImpl: async (url, options) => {
       assert.equal(options.headers.Authorization, 'Bearer fake-secret');
-      assert.ok(url.startsWith('https://api.github.com/repos/nocobase/multi-tenant-sub-app/'));
+      assert.ok(url.startsWith('https://api.github.com/repos/nocobase/finder-smart-lab/'));
       const value = url.includes('/pulls/')
         ? pull()
         : { check_runs: ++reads === 1 ? [] : checks(), total_count: reads === 1 ? 0 : 5 };

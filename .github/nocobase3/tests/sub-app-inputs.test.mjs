@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { validateSubAppInputs } from '../validate-sub-app-inputs.mjs';
-const input = {repository:'multi-tenant-sub-app', checkoutPath:'sub-app', targetBranch:'main',
+const input = {repository:'finder-smart-lab', checkoutPath:'sub-app', targetBranch:'main',
   requestId:'00000000-0000-4000-8000-000000000001', eventName:'pull_request',
   headSha:'b'.repeat(40), baseSha:'a'.repeat(40), prNumber:'17', skipLabel:'false', submodules:'false'};
 test('accepts only the fixed child identity and safe dispatch arguments', () => {

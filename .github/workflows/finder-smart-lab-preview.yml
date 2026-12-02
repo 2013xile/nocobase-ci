@@ -1,6 +1,6 @@
-name: Multi-tenant sub-app preview
+name: Finder Smart Lab preview
 # This prefix and the Preview job name are the nocobase-bot reporting protocol.
-run-name: multi-tenant-sub-preview:${{ inputs.request_id }}
+run-name: finder-smart-lab-preview:${{ inputs.request_id }}
 on:
   workflow_dispatch:
     inputs:
@@ -35,7 +35,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: multi-tenant-sub-preview-${{ inputs.request_id }}
+  group: finder-smart-lab-preview-${{ inputs.request_id }}
   cancel-in-progress: false
 defaults:
   run:
@@ -50,10 +50,10 @@ jobs:
       NODE_OPTIONS: --max-old-space-size=6144
       NB_STUDIO_SERVER: ${{ vars.NB_STUDIO_URL }}
       NB_STUDIO_KEYCHAIN: 'off'
-      SOURCE_REPOSITORY: nocobase/multi-tenant-sub-app
+      SOURCE_REPOSITORY: nocobase/finder-smart-lab
       HEAD_SHA: ${{ inputs.head_sha }}
       PR_NUMBER: ${{ inputs.pr_number }}
-      APP_ID: multi-tenant-sub-app-pr-${{ inputs.pr_number }}
+      APP_ID: finder-smart-lab-pr-${{ inputs.pr_number }}
       ENVIRONMENT: preview
       LOGS: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
@@ -64,7 +64,7 @@ jobs:
           sparse-checkout: .github/nocobase3
       - name: Validate sub-app dispatch
         env:
-          REPOSITORY: multi-tenant-sub-app
+          REPOSITORY: finder-smart-lab
           CHECKOUT_PATH: sub-app
           REQUEST_ID: ${{ inputs.request_id }}
           EVENT_NAME: ${{ inputs.event_name }}
@@ -82,11 +82,11 @@ jobs:
       - name: Install and authenticate the trusted Studio CLI
         id: cli
         env:
-          NB_STUDIO_API_KEY: ${{ secrets.MULTI_TENANT_SUB_APP_NB_STUDIO_API_KEY }}
+          NB_STUDIO_API_KEY: ${{ secrets.FINDER_SMART_LAB_NB_STUDIO_API_KEY }}
         run: |
           set -euo pipefail
           if [ -z "$NB_STUDIO_SERVER" ] || [ -z "$NB_STUDIO_API_KEY" ]; then
-            echo '::error::Configure NB_STUDIO_URL and MULTI_TENANT_SUB_APP_NB_STUDIO_API_KEY.'
+            echo '::error::Configure NB_STUDIO_URL and FINDER_SMART_LAB_NB_STUDIO_API_KEY.'
             exit 1
           fi
           eval "$(curl -fsS -H "x-api-key: $NB_STUDIO_API_KEY" "$NB_STUDIO_SERVER/api/agents/dist/products/nb-studio/targets/linux-x64?format=env")"
@@ -94,6 +94,10 @@ jobs:
           curl -fsS -H "x-api-key: $NB_STUDIO_API_KEY" "$NB_STUDIO_SERVER$url" | tar -xz --strip-components=1 -C "$RUNNER_TEMP/sub-app-cli"
           echo "$RUNNER_TEMP/sub-app-cli/bin" >> "$GITHUB_PATH"
           printf %s "$NB_STUDIO_API_KEY" | "$RUNNER_TEMP/sub-app-cli/bin/nb-studio" login --server "$NB_STUDIO_SERVER" --api-key-stdin
+      - name: Select the existing or new Preview app
+        env:
+          NB_STUDIO_API_KEY: ${{ secrets.FINDER_SMART_LAB_NB_STUDIO_API_KEY }}
+        run: node .github/nocobase3/sub-app-preview-app.mjs
       - name: Create a PR and checks read token
         id: gate-token
         uses: actions/create-github-app-token@v2
@@ -101,7 +105,7 @@ jobs:
           app-id: ${{ vars.NOCOBASE_APP_ID }}
           private-key: ${{ secrets.NOCOBASE_APP_PRIVATE_KEY }}
           owner: nocobase
-          repositories: multi-tenant-sub-app
+          repositories: finder-smart-lab
           permission-pull-requests: read
           permission-checks: read
           skip-token-revoke: true
@@ -122,7 +126,7 @@ jobs:
       - name: Report the pending build
         if: ${{ steps.gate.outputs.skip == 'false' }}
         env:
-          NB_STUDIO_API_KEY: ${{ secrets.MULTI_TENANT_SUB_APP_NB_STUDIO_API_KEY }}
+          NB_STUDIO_API_KEY: ${{ secrets.FINDER_SMART_LAB_NB_STUDIO_API_KEY }}
         run: nb-studio build status --app "$APP_ID" --repository "$SOURCE_REPOSITORY" --sha "$HEAD_SHA" --state building --logs "$LOGS"
       - name: Check out the verified sub-app head
         if: ${{ steps.gate.outputs.skip == 'false' }}
@@ -185,7 +189,7 @@ jobs:
           app-id: ${{ vars.NOCOBASE_APP_ID }}
           private-key: ${{ secrets.NOCOBASE_APP_PRIVATE_KEY }}
           owner: nocobase
-          repositories: multi-tenant-sub-app
+          repositories: finder-smart-lab
           permission-pull-requests: read
           permission-checks: read
           skip-token-revoke: true
@@ -207,17 +211,17 @@ jobs:
       - name: Ensure the PR application
         if: ${{ steps.gate.outputs.skip == 'false' }}
         env:
-          NB_STUDIO_API_KEY: ${{ secrets.MULTI_TENANT_SUB_APP_NB_STUDIO_API_KEY }}
+          NB_STUDIO_API_KEY: ${{ secrets.FINDER_SMART_LAB_NB_STUDIO_API_KEY }}
         run: nb-studio app ensure "$APP_ID" --environment "$ENVIRONMENT" --repository "$SOURCE_REPOSITORY"
       - name: Deploy the verified head directly to Studio
         if: ${{ steps.gate.outputs.skip == 'false' }}
         env:
-          NB_STUDIO_API_KEY: ${{ secrets.MULTI_TENANT_SUB_APP_NB_STUDIO_API_KEY }}
+          NB_STUDIO_API_KEY: ${{ secrets.FINDER_SMART_LAB_NB_STUDIO_API_KEY }}
         run: nb-studio deploy --app "$APP_ID" --repository "$SOURCE_REPOSITORY" --sha "$HEAD_SHA" --file "$SUB_APP_ARCHIVE"
       - name: Report a failed head
         if: ${{ (failure() || cancelled()) && steps.cli.outcome == 'success' }}
         env:
-          NB_STUDIO_API_KEY: ${{ secrets.MULTI_TENANT_SUB_APP_NB_STUDIO_API_KEY }}
+          NB_STUDIO_API_KEY: ${{ secrets.FINDER_SMART_LAB_NB_STUDIO_API_KEY }}
         run: nb-studio build status --app "$APP_ID" --repository "$SOURCE_REPOSITORY" --sha "$HEAD_SHA" --state failed --logs "$LOGS"
       - name: Remove temporary sub-app CI files
         if: ${{ always() }}

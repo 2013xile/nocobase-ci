@@ -34,7 +34,7 @@ runs:
     - name: Validate sub-app dispatch
       shell: bash
       env:
-        REPOSITORY: multi-tenant-sub-app
+        REPOSITORY: finder-smart-lab
         CHECKOUT_PATH: sub-app
         REQUEST_ID: ${{ inputs.request-id }}
         EVENT_NAME: ${{ inputs.event-name }}
@@ -52,13 +52,13 @@ runs:
         app-id: ${{ inputs.app-id }}
         private-key: ${{ inputs.private-key }}
         owner: nocobase
-        repositories: multi-tenant-sub-app
+        repositories: finder-smart-lab
         permission-contents: read
         skip-token-revoke: true
     - name: Check out the immutable sub-app head
       uses: actions/checkout@v4
       with:
-        repository: nocobase/multi-tenant-sub-app
+        repository: nocobase/finder-smart-lab
         ref: ${{ inputs.head-sha }}
         token: ${{ steps.source-token.outputs.token }}
         persist-credentials: false

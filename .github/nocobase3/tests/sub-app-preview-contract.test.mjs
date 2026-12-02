@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 
 const workflow = readFileSync(
-  new URL('../../workflows/multi-tenant-sub-preview.yml', import.meta.url),
+  new URL('../../workflows/finder-smart-lab-preview.yml', import.meta.url),
   'utf8',
 );
 
@@ -16,10 +16,10 @@ function step(name) {
 }
 
 test('keeps the Bot dispatch protocol, sub-app identity and PR-only boundary', () => {
-  assert.match(workflow, /^run-name: multi-tenant-sub-preview:\$\{\{ inputs.request_id \}\}$/mu);
+  assert.match(workflow, /^run-name: finder-smart-lab-preview:\$\{\{ inputs.request_id \}\}$/mu);
   assert.match(workflow, /name: Preview\n    if:.*event_name == 'pull_request'.*skip_label != 'true'/u);
-  assert.match(workflow, /SOURCE_REPOSITORY: nocobase\/multi-tenant-sub-app/u);
-  assert.match(workflow, /APP_ID: multi-tenant-sub-app-pr-\$\{\{ inputs.pr_number \}\}/u);
+  assert.match(workflow, /SOURCE_REPOSITORY: nocobase\/finder-smart-lab/u);
+  assert.match(workflow, /APP_ID: finder-smart-lab-pr-\$\{\{ inputs.pr_number \}\}/u);
   const checkout = readFileSync(new URL('../sub-app-checkout/action.yml', import.meta.url), 'utf8');
   assert.match(checkout, /MERGE_PULL_REQUEST: 'false'/u);
   assert.match(checkout, /submodules: false/u);
@@ -55,7 +55,7 @@ test('waits for source checks before rebuilding, and does not publish private ar
   );
   assert.doesNotMatch(workflow, /upload-artifact|download-artifact|actions\/cache/u);
   assert.doesNotMatch(workflow, /secrets\.NB_STUDIO_API_KEY\b/u);
-  assert.match(workflow, /secrets\.MULTI_TENANT_SUB_APP_NB_STUDIO_API_KEY/u);
+  assert.match(workflow, /secrets\.FINDER_SMART_LAB_NB_STUDIO_API_KEY/u);
 });
 
 test('installs and builds directly on the runner with the source package manager', () => {

@@ -125,7 +125,7 @@ test('preserves custom target branches for all existing sources', () => {
 test('allows the platform on main only, without admitting a child or another namespace', () => {
   assert.doesNotThrow(() => validateInputs({ ...validPullRequest, repository: 'multi-tenant-platform-app', targetBranch: 'main', checkoutPath: 'platform' }));
   assert.throws(() => validateInputs({ ...validPullRequest, repository: 'multi-tenant-platform-app', targetBranch: 'dev' }), /must be main/);
-  assert.throws(() => validateInputs({ ...validPullRequest, repository: 'multi-tenant-sub-app', targetBranch: 'main' }), /repository must be/);
+  assert.throws(() => validateInputs({ ...validPullRequest, repository: 'finder-smart-lab', targetBranch: 'main' }), /repository must be/);
 });
 
 test('requires a non-recursive checkout for the platform and validates the shared switch', () => {
