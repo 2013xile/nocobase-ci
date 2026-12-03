@@ -1,6 +1,7 @@
 import gzip
 import importlib.util
 import io
+import itertools
 import json
 import os
 import subprocess
@@ -21,7 +22,7 @@ class ArchiveTests(unittest.TestCase):
         (self.root / "storage/exports").mkdir(parents=True)
         self.archive = self.root / "storage/exports/dist.tar.gz"
         self.meta = {"name": validator.NAME, "version": "0.2.3", "nocobase": {
-            "finderTenantProtocol": 1, "relocatable": True,
+            "tenantProtocol": 1, "portalEntitlements": 2, "tenantEnvFile": 1, "relocatable": True,
             "buildTarget": {"platform": "linux", "arch": "x64", "libc": "glibc", "nodeMajor": 24}}}
         (self.root / "package.json").write_text(json.dumps(self.meta))
         self.files = {path: b"fixture" for path in ["dist/server/standalone.js", "dist/cli/index.js",
@@ -64,6 +65,64 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(result["dependencies"], 1)
         self.assertEqual(result["version"], "0.2.3")
         self.assertEqual(len(result["sha256"]), 64)
+
+    def test_accepts_complete_legacy_capabilities_during_rollout(self):
+        for new, old in [("tenantProtocol", "finderTenantProtocol"),
+                         ("portalEntitlements", "finderPortalEntitlements"),
+                         ("tenantEnvFile", "finderTenantEnvFile")]:
+            self.meta["nocobase"][old] = self.meta["nocobase"].pop(new)
+        self.pack()
+        self.assertEqual(validator.validate_archive(self.root)["version"], "0.2.3")
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_rejects_incomplete_and_mixed_capability_groups(self):
+        groups = [{"tenantProtocol": 1, "portalEntitlements": 2, "tenantEnvFile": 1},
+                  {"finderTenantProtocol": 1, "finderPortalEntitlements": 2, "finderTenantEnvFile": 1}]
+        fields = {**groups[0], **groups[1]}
+        base = {key: value for key, value in self.meta["nocobase"].items() if key not in fields}
+        # Exhaust every subset, including both complete groups and one stray alias.
+        for selected in itertools.product((False, True), repeat=len(fields)):
+            group = {key: value for (key, value), include in zip(fields.items(), selected) if include}
+            if group in groups:
+                continue
+            with self.subTest(fields=list(group)):
+                self.meta["nocobase"] = {**base, **group}
+                self.pack()
+                with self.assertRaises(ValueError):
+                    validator.validate_archive(self.root)
+
+    def test_rejects_wrong_capability_versions_and_types_in_both_groups(self):
+        groups = [{"tenantProtocol": 1, "portalEntitlements": 2, "tenantEnvFile": 1},
+                  {"finderTenantProtocol": 1, "finderPortalEntitlements": 2, "finderTenantEnvFile": 1}]
+        base = {key: value for key, value in self.meta["nocobase"].items() if key not in groups[0]}
+        for group in groups:
+            for key, expected in group.items():
+                for value in [None, True, False, str(expected), 0, 7, 1.5, [], {}]:
+                    with self.subTest(key=key, value=value):
+                        self.meta["nocobase"] = {**base, **group, key: value}
+                        self.pack()
+                        with self.assertRaisesRegex(ValueError, "Wrong or missing tenant capability"):
+                            validator.validate_archive(self.root)
+
+    def test_rejects_invalid_application_nocobase_metadata(self):
+        for value in [None, [], "metadata", 1, True]:
+            with self.subTest(value=value):
+                self.meta["nocobase"] = value
+                self.pack()
+                with self.assertRaisesRegex(ValueError, "Invalid application nocobase metadata"):
+                    validator.validate_archive(self.root)
+        del self.meta["nocobase"]
+        self.pack()
+        with self.assertRaises(ValueError):
+            validator.validate_archive(self.root)
+
+    def test_gate_rejects_mixed_capabilities_before_running_project_code(self):
+        self.meta["nocobase"]["finderTenantProtocol"] = 1
+        self.pack()
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.root / "project-check-called").exists())
 
     def test_accepts_zero_portals_and_ignores_unreferenced_packages(self):
         self.meta["dependencies"] = {}

@@ -62,6 +62,25 @@ def validate_dependencies(metadata, files):
     return dependencies
 
 
+def validate_tenant_capabilities(metadata):
+    if not isinstance(metadata, dict):
+        raise ValueError("Invalid application nocobase metadata")
+    # PM-2250 rollout: allow pre-merge branches and the new protocol together.
+    # Remove the legacy group after P0 lands and active branches have synchronized.
+    groups = (
+        {"tenantProtocol": 1, "portalEntitlements": 2, "tenantEnvFile": 1},
+        {"finderTenantProtocol": 1, "finderPortalEntitlements": 2, "finderTenantEnvFile": 1},
+    )
+    present = [group for group in groups if any(key in metadata for key in group)]
+    if len(present) != 1:
+        raise ValueError("Expected exactly one complete tenant capability field group; mixed groups are not allowed")
+    for key, expected in present[0].items():
+        value = metadata.get(key)
+        # bool is an int subclass in Python, but is not a JSON protocol version.
+        if type(value) is not int or value != expected:
+            raise ValueError(f"Wrong or missing tenant capability: {key} (expected integer {expected})")
+
+
 def validate_archive(source_root):
     if Path(source_root).is_symlink():
         raise ValueError("Source root must not be a symlink")
@@ -122,11 +141,11 @@ def validate_archive(source_root):
     if required:
         raise ValueError("Required application files are missing")
     metadata = read_manifest(files, "dist/package.json")
-    target = metadata.get("nocobase", {}).get("buildTarget", {})
+    capabilities = metadata.get("nocobase")
+    validate_tenant_capabilities(capabilities)
+    target = capabilities.get("buildTarget", {})
     if source.get("name") != NAME or metadata.get("name") != NAME or metadata.get("version") != source.get("version"):
         raise ValueError("Wrong child archive name or version")
-    if metadata.get("nocobase", {}).get("finderTenantProtocol") != 1:
-        raise ValueError("Wrong tenant protocol")
     if any(target.get(key) != value for key, value in {"platform": "linux", "arch": "x64", "libc": "glibc", "nodeMajor": 24}.items()):
         raise ValueError("Wrong Linux x64 / glibc / Node 24 target")
     if metadata.get("nocobase", {}).get("relocatable") is not True:
