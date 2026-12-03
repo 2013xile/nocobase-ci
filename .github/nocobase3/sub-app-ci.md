@@ -47,8 +47,9 @@ Missing or failing project commands and changed archives fail the job. There is
 no optional execution, downloaded checker, fallback schema or archived code import.
 
 The Python verifier reads complete tar/gzip without extraction. It owns source
-name/version, tenant protocol, Linux x64/glibc/Node 24, required deployment files,
-dependency structure and package identity. Present installed/vendor copies must
+name/version (only `@nocobase/finder-smart-lab`, with equal source/archive versions),
+tenant protocol, Linux x64/glibc/Node 24, required deployment files, dependency
+structure and package identity. Present installed/vendor copies must
 agree on opaque package metadata; CI does not interpret its plugin fields. Vendored
 dependencies use `file:vendor/<dependency-name>` (an optional `./` is accepted),
 matching the build and project checker. Alternate vendor aliases fail closed so

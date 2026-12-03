@@ -21,7 +21,7 @@ class ArchiveTests(unittest.TestCase):
         self.root = Path(self.temp.name) / "app"
         (self.root / "storage/exports").mkdir(parents=True)
         self.archive = self.root / "storage/exports/dist.tar.gz"
-        self.meta = {"name": validator.NAME, "version": "0.2.3", "nocobase": {
+        self.meta = {"name": "@nocobase/finder-smart-lab", "version": "0.2.3", "nocobase": {
             "tenantProtocol": 1, "portalEntitlements": 2, "tenantEnvFile": 1, "relocatable": True,
             "buildTarget": {"platform": "linux", "arch": "x64", "libc": "glibc", "nodeMajor": 24}}}
         (self.root / "package.json").write_text(json.dumps(self.meta))
@@ -63,8 +63,26 @@ class ArchiveTests(unittest.TestCase):
         self.pack()
         result = validator.validate_archive(self.root)
         self.assertEqual(result["dependencies"], 1)
+        self.assertEqual(result["name"], "@nocobase/finder-smart-lab")
         self.assertEqual(result["version"], "0.2.3")
         self.assertEqual(len(result["sha256"]), 64)
+
+    def test_rejects_other_package_identities_in_source_and_archive(self):
+        expected = "@nocobase/finder-smart-lab"
+        for other in ["@nocobase/multi-tenant-sub-app", "@nocobase/multi-tenant-platform-app"]:
+            for source_name, archive_name in [(other, expected), (expected, other), (other, other)]:
+                with self.subTest(source=source_name, archive=archive_name):
+                    (self.root / "package.json").write_text(json.dumps({"name": source_name, "version": "0.2.3"}))
+                    self.meta["name"] = archive_name
+                    self.pack()
+                    with self.assertRaisesRegex(ValueError, "Wrong child archive name or version"):
+                        validator.validate_archive(self.root)
+
+    def test_rejects_source_archive_version_mismatch(self):
+        (self.root / "package.json").write_text(json.dumps({"name": self.meta["name"], "version": "0.2.4"}))
+        self.pack()
+        with self.assertRaisesRegex(ValueError, "Wrong child archive name or version"):
+            validator.validate_archive(self.root)
 
     def test_accepts_complete_legacy_capabilities_during_rollout(self):
         for new, old in [("tenantProtocol", "finderTenantProtocol"),
