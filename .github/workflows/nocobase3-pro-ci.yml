@@ -179,11 +179,6 @@ jobs:
             pack_check: false
             peers_check: true
             openapi_check: true
-          - name: Test
-            script: test
-            pack_check: false
-            peers_check: false
-            openapi_check: false
           - name: Build
             script: build
             pack_check: true
@@ -247,6 +242,102 @@ jobs:
         env:
           PACK_DIR: ${{ runner.temp }}/nocobase-pack-check
         run: pnpm pack:check
+
+  # `Test` is split over three runners: every package but the enterprise template's application tests (`pnpm test:packages`), and those tests in two shards (`pnpm test:enterprise --shard=<n>/2`), since the template alone took about three times as long as everything else. nocobase-bot lists these exact names (`PRO_TEST_PART_JOB_NAMES`); renaming or adding a part is a coordinated bot and workflow change. A Pro commit without the `test:packages` script runs the whole suite with `pnpm test` in `Test (packages)` as before, and its enterprise jobs pass without testing.
+  test-part:
+    name: Test (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [packages, enterprise 1/2, enterprise 2/2]
+    steps:
+      - name: Check out trusted CI helpers
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/nocobase3
+
+      - name: Check out fixed source snapshot
+        uses: ./.github/nocobase3/checkout
+        with:
+          app-id: ${{ vars.NOCOBASE_APP_ID }}
+          private-key: ${{ secrets.NOCOBASE_APP_PRIVATE_KEY }}
+          request-id: ${{ inputs.request_id }}
+          event-name: ${{ inputs.event_name }}
+          head-sha: ${{ inputs.head_sha }}
+          base-sha: ${{ inputs.base_sha }}
+          target-branch: ${{ inputs.target_branch }}
+          pr-number: ${{ inputs.pr_number }}
+          skip-label: ${{ inputs.skip_label }}
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        working-directory: pro
+        run: pnpm install --frozen-lockfile
+
+      - name: Test
+        shell: bash
+        working-directory: pro
+        env:
+          PART: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          has_script() {
+            node -e "process.exit(require('./package.json').scripts?.[process.argv[1]] ? 0 : 1)" "$1"
+          }
+          case "$PART" in
+            packages)
+              if has_script test:packages; then
+                pnpm test:packages
+              else
+                echo '::notice::No test:packages script; running the whole suite with pnpm test.'
+                pnpm test
+              fi
+              ;;
+            'enterprise '*/2)
+              if has_script test:enterprise; then
+                pnpm test:enterprise "--shard=${PART#enterprise }"
+              elif has_script test:packages; then
+                echo '::error::test:packages leaves out the enterprise template, but there is no test:enterprise script to test it.'
+                exit 1
+              else
+                echo '::notice::No test:enterprise script; Test (packages) runs the whole suite with pnpm test, so this part tests nothing.'
+              fi
+              ;;
+            *)
+              echo "::error::Unknown part of Test: $PART"
+              exit 1
+              ;;
+          esac
+
+  # The check nocobase-bot reports: passes only when every part of `Test` passed, and fails for a failed, cancelled or skipped one, as `quality` treats its own jobs, since no part is ever skipped on purpose. It checks nothing out.
+  test:
+    name: Test
+    needs: test-part
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify every part of Test
+        env:
+          RESULT: ${{ needs.test-part.result }}
+        run: |
+          if [[ "$RESULT" != 'success' ]]; then
+            echo "::error::One or more parts of Test concluded with $RESULT."
+            exit 1
+          fi
 
   create-app-smoke:
     name: Pro plugins on OSS Default installation smoke test
@@ -480,6 +571,7 @@ jobs:
       - submodule
       - changed-files
       - validation
+      - test
       - create-app-smoke
       - pro-db-integration-summary
     runs-on: ubuntu-latest
@@ -489,10 +581,11 @@ jobs:
           SUBMODULE_RESULT: ${{ needs.submodule.result }}
           CHANGED_FILES_RESULT: ${{ needs.changed-files.result }}
           VALIDATION_RESULT: ${{ needs.validation.result }}
+          TEST_RESULT: ${{ needs.test.result }}
           SMOKE_RESULT: ${{ needs.create-app-smoke.result }}
           PRO_DB_RESULT: ${{ needs.pro-db-integration-summary.result }}
         run: |
-          if [[ "$SUBMODULE_RESULT" != 'success' || "$CHANGED_FILES_RESULT" != 'success' || "$VALIDATION_RESULT" != 'success' || "$SMOKE_RESULT" != 'success' || "$PRO_DB_RESULT" != 'success' ]]; then
+          if [[ "$SUBMODULE_RESULT" != 'success' || "$CHANGED_FILES_RESULT" != 'success' || "$VALIDATION_RESULT" != 'success' || "$TEST_RESULT" != 'success' || "$SMOKE_RESULT" != 'success' || "$PRO_DB_RESULT" != 'success' ]]; then
             echo 'One or more quality jobs failed or were cancelled.'
             exit 1
           fi

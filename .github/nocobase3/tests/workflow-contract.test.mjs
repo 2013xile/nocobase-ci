@@ -43,8 +43,9 @@ const expectedJobs = [
   'Submodule and catalog',
   'Changed files',
   'Typecheck',
-  'Test',
   'Build',
+  'Test (${{ matrix.name }})',
+  'Test',
   'Pro plugins on OSS Default installation smoke test',
   'Select Pro DB integration',
   'Pro DB integration (${{ matrix.name }})',
@@ -93,6 +94,100 @@ test('keeps the check job names and branch conditions', () => {
     workflow,
     /name: PR description\n    if: \$\{\{ inputs\.event_name == 'pull_request' && \(inputs\.target_branch == 'main' \|\| inputs\.target_branch == 'develop'\) \}\}/u,
   );
+});
+
+const jobSource = (id) => {
+  const start = workflow.indexOf(`\n  ${id}:\n`);
+  assert.notEqual(start, -1, `expected the ${id} job`);
+  const next = workflow.slice(start + 1).search(/\n(?:  #.*\n)*  [a-z][a-z0-9-]*:\n/u);
+  return next === -1 ? workflow.slice(start + 1) : workflow.slice(start + 1, start + 1 + next + 1);
+};
+
+test('splits Test into the parts nocobase-bot lists, each set up as the other validation jobs are', () => {
+  const validation = jobSource('validation');
+  const parts = jobSource('test-part');
+  assert.doesNotMatch(validation, /^          - name: Test$/mu);
+  assert.doesNotMatch(validation, /script: test$/mu);
+  assert.match(parts, /^    name: Test \(\$\{\{ matrix\.name \}\}\)$/mu);
+  assert.match(parts, /^    strategy:\n      fail-fast: false\n      matrix:\n        name: \[packages, enterprise 1\/2, enterprise 2\/2\]$/mu);
+  // The job names nocobase-bot lists as the parts of Test (PRO_TEST_PART_JOB_NAMES).
+  const names = parts.match(/^        name: \[(.+)\]$/mu)[1].split(', ').map((name) => `Test (${name})`);
+  assert.deepEqual(names, ['Test (packages)', 'Test (enterprise 1/2)', 'Test (enterprise 2/2)']);
+  assert.doesNotMatch(parts, /^    (?:needs|if|permissions|env):/mu);
+
+  // The same runner, timeout, checkout, pnpm, Node.js and frozen install as the validation job the Test entry ran in.
+  const setup = (source) => source.slice(source.indexOf('    runs-on:'), source.indexOf('    strategy:')) +
+    source.slice(source.indexOf('    steps:\n'), source.indexOf('      - name: Install dependencies\n')) +
+    source.slice(source.indexOf('      - name: Install dependencies\n')).match(/^      - name: Install dependencies\n(?:        .+\n)+/mu)[0];
+  assert.equal(setup(parts), setup(validation));
+  assert.match(setup(parts), /run: pnpm install --frozen-lockfile\n$/u);
+});
+
+const testStep = (() => {
+  const block = jobSource('test-part').match(/^          set -euo pipefail\n[\s\S]*?^          esac$/mu);
+  assert.ok(block, 'expected the Test step of the split jobs');
+  return block[0].replace(/^ {10}/gmu, '');
+})();
+
+const runPart = (dir, part) => {
+  const script = `pnpm() { printf 'pnpm %s\\n' "$*"; }\n${testStep}`;
+  try {
+    const stdout = execFileSync('bash', ['-c', script], { cwd: dir, encoding: 'utf8', env: { ...process.env, PART: part } });
+    return { status: 0, stdout };
+  } catch (error) {
+    return { status: error.status, stdout: error.stdout };
+  }
+};
+
+const withScripts = (t, scripts) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'pro-test-part-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ scripts }));
+  return dir;
+};
+
+test('runs each part of Test with the Pro scripts that split the suite', (t) => {
+  const dir = withScripts(t, { test: 'x', 'test:packages': 'x', 'test:enterprise': 'x' });
+  assert.deepEqual(runPart(dir, 'packages'), { status: 0, stdout: 'pnpm test:packages\n' });
+  assert.deepEqual(runPart(dir, 'enterprise 1/2'), { status: 0, stdout: 'pnpm test:enterprise --shard=1/2\n' });
+  assert.deepEqual(runPart(dir, 'enterprise 2/2'), { status: 0, stdout: 'pnpm test:enterprise --shard=2/2\n' });
+  assert.equal(runPart(dir, 'enterprise 3/3').status, 1);
+  assert.equal(runPart(dir, 'Test').status, 1);
+});
+
+test('runs the whole suite in Test (packages) for a Pro commit without the split scripts, and passes the enterprise parts', (t) => {
+  const dir = withScripts(t, { test: 'x' });
+  const packages = runPart(dir, 'packages');
+  assert.equal(packages.status, 0);
+  assert.match(packages.stdout, /^::notice::.+\npnpm test\n$/u);
+  for (const part of ['enterprise 1/2', 'enterprise 2/2']) {
+    const result = runPart(dir, part);
+    assert.equal(result.status, 0, part);
+    assert.match(result.stdout, /^::notice::No test:enterprise script.+\n$/u, part);
+    assert.doesNotMatch(result.stdout, /^pnpm /mu, part);
+  }
+});
+
+test('fails an enterprise part when test:packages leaves the enterprise template out but nothing tests it', (t) => {
+  const dir = withScripts(t, { test: 'x', 'test:packages': 'x' });
+  assert.equal(runPart(dir, 'packages').stdout, 'pnpm test:packages\n');
+  const result = runPart(dir, 'enterprise 1/2');
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /^::error::/u);
+});
+
+test('reports Test from every part, and gates quality on it', () => {
+  const summary = jobSource('test');
+  assert.match(summary, /^    name: Test\n    needs: test-part\n    if: \$\{\{ always\(\) \}\}\n/mu);
+  assert.match(summary, /RESULT: \$\{\{ needs\.test-part\.result \}\}/u);
+  assert.match(summary, /if \[\[ "\$RESULT" != 'success' \]\]; then\n.+\n {12}exit 1\n/u);
+  assert.doesNotMatch(summary, /uses:|checkout/u);
+  const quality = jobSource('quality');
+  assert.match(quality, /^    if: \$\{\{ always\(\) \}\}$/mu);
+  assert.match(quality, /^      - validation\n      - test\n/mu);
+  assert.match(quality, /TEST_RESULT: \$\{\{ needs\.test\.result \}\}/u);
+  assert.match(quality, /"\$TEST_RESULT" != 'success'/u);
+  assert.match(quality, /"\$VALIDATION_RESULT" != 'success'/u);
 });
 
 test('runs each Pro database integration suite in its own job and gates quality on their summary', () => {
