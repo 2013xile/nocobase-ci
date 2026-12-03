@@ -9,7 +9,7 @@ import sys
 import tarfile
 
 PACKAGE_NAME = r"(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*"
-NAME = "@nocobase/multi-tenant-sub-app"
+NAME = "@nocobase/finder-smart-lab"
 
 def read_manifest(files, name):
     size, body = files.get(name, (0, None))
