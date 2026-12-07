@@ -48,7 +48,7 @@ test('checks out only the pull request head, never a merge, through the shared c
   assert.doesNotMatch(workflow, /repository: studio\b|(?<!@)nocobase\/studio\b|vendor\/nocobase3/u);
 });
 
-test('previews the examples template only for agent branches, and skips on the no-preview label', () => {
+test('previews the default template only for agent branches, and skips on the no-preview label', () => {
   const source = job('preview');
   assert.match(source, /\[ "\$SKIP_LABEL" = 'true' \]/u);
   assert.match(source, /grep -qx 'no-preview'/u);
@@ -63,8 +63,8 @@ test('previews the examples template only for agent branches, and skips on the n
   }
 });
 
-test('builds the examples template with the repository pnpm', () => {
-  assert.match(workflow, /TEMPLATE: packages\/templates\/app-template-examples\n/u);
+test('builds the default template with the repository pnpm', () => {
+  assert.match(workflow, /TEMPLATE: packages\/templates\/app-template-default\n/u);
   assert.doesNotMatch(workflow, /^\s+version: /mu);
   assert.match(workflow, /working-directory: nocobase3\/\$\{\{ env\.TEMPLATE \}\}\n        run: pnpm build --target linux-x64 --tar\n/u);
   assert.match(workflow, /--file "nocobase3\/\$TEMPLATE\/storage\/exports\/dist\.tar\.gz"/u);

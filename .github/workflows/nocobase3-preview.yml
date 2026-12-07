@@ -7,7 +7,7 @@ run-name: nocobase3-preview:${{ inputs.request_id }}
 # requests from branches of the repository itself, never from forks: the preview runs the pull request's code next to
 # the Studio key.
 #
-# - `Preview`: the examples template, deployed to `nocobase-v3-pr-<n>`, for `agent/PM-<n>` branches only.
+# - `Preview`: the default template, deployed to `nocobase-v3-pr-<n>`, for `agent/PM-<n>` branches only.
 #
 # NocoBase Studio is no longer in this repository: its own repository is checked by studio-ci.yml.
 
@@ -72,7 +72,7 @@ jobs:
       HEAD_SHA: ${{ inputs.head_sha }}
       APP_ID: nocobase-v3-pr-${{ inputs.pr_number }}
       ENVIRONMENT: preview
-      TEMPLATE: packages/templates/app-template-examples
+      TEMPLATE: packages/templates/app-template-default
       LOGS: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - name: Check out trusted CI helpers
@@ -99,7 +99,7 @@ jobs:
           skip-label: ${{ inputs.skip_label }}
           merge-pull-request: 'false'
 
-      # A pull request that carries the `no-preview` label, or changes nothing the examples application runs (only
+      # A pull request that carries the `no-preview` label, or changes nothing the application runs (only
       # documentation, tests, changesets, Skills, packages/apps or CI files), gets no preview: the job ends here and
       # Studio is told nothing. The bot passes the label as skip_label; the labels are read again in case it changed since.
       - name: Read the pull request's labels
@@ -132,7 +132,7 @@ jobs:
           fi
           head_ref=$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER" --jq .head.ref)
           if ! printf '%s' "$head_ref" | grep -qE '^agent/PM-[0-9]+$'; then
-            skip "Only \`agent/PM-<n>\` branches get an examples preview; this one is \`$head_ref\`."
+            skip "Only \`agent/PM-<n>\` branches get a preview; this one is \`$head_ref\`."
             exit 0
           fi
           base=$(git -C nocobase3 merge-base "$BASE_SHA" "$HEAD_SHA")
