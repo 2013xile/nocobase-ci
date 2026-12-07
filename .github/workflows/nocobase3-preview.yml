@@ -7,7 +7,8 @@ run-name: nocobase3-preview:${{ inputs.request_id }}
 # requests from branches of the repository itself, never from forks: the preview runs the pull request's code next to
 # the Studio key.
 #
-# - `Preview`: the default template, deployed to `nocobase-v3-pr-<n>`, for `agent/PM-<n>` branches only.
+# - `Preview`: the default template, deployed to `nocobase-v3-pr-<n>`, for `agent/PM-<n>` branches only, while Studio
+#   takes the repository's previews from CI (its preview build mode is CI build).
 #
 # NocoBase Studio is no longer in this repository: its own repository is checked by studio-ci.yml.
 
@@ -143,13 +144,6 @@ jobs:
           fi
           echo "skip=false" >> "$GITHUB_OUTPUT"
 
-      - name: Set up pnpm
-        if: ${{ steps.gate.outputs.skip != 'true' }}
-        uses: pnpm/action-setup@v4
-        with:
-          package_json_file: nocobase3/package.json
-          run_install: false
-
       - name: Set up Node.js
         if: ${{ steps.gate.outputs.skip != 'true' }}
         uses: actions/setup-node@v4
@@ -170,41 +164,69 @@ jobs:
           # stored sign-in, not with NB_STUDIO_API_KEY, so the CLI signs in with the key as Studio's generated workflow does.
           printf %s "$NB_STUDIO_API_KEY" | NB_STUDIO_KEYCHAIN=off "$RUNNER_TEMP/nb-studio/bin/nb-studio" login --server "$NB_STUDIO_SERVER" --api-key-stdin
 
-      - name: Report the build
+      # The pull request's own App: Studio records the pull request as its source and removes it once it goes. Both
+      # calls come before anything is installed or built, as in Studio's own preview workflow: they are where Studio
+      # checks the repository's preview build mode. When it takes the previews from its Agent (or from nobody) it
+      # refuses CI with PREVIEW_SOURCE_MISMATCH, and the job ends here as the gate's skips do. `build status` refuses at
+      # once when the App exists; for a new App it records the build unchecked, since it checks only an App named
+      # `<repository>-pr-<n>`, and `app ensure` refuses before making the App, leaving that build `building`. Any other
+      # refusal fails the job.
+      - name: Report the build and ensure the pull request's App
+        id: studio
         if: ${{ steps.gate.outputs.skip != 'true' }}
         env:
           NB_STUDIO_API_KEY: ${{ secrets.NB_STUDIO_API_KEY_NOCOBASE_V3 }}
-        run: nb-studio build status --app "$APP_ID" --repository "$REPOSITORY" --sha "$HEAD_SHA" --state building --logs "$LOGS"
+        run: |
+          answer="$RUNNER_TEMP/nb-studio-answer.json"
+          # With --json a call answers one JSON document, a refusal's reason in .error.code; 6 is the CLI's exit code
+          # for a conflict.
+          refused() {
+            if [ "$1" -eq 6 ] && [ "$(jq -r 'select(.ok == false) | .error.code' "$answer" 2>/dev/null)" = 'PREVIEW_SOURCE_MISMATCH' ]; then
+              reason="Studio does not take this repository's previews from CI (\`PREVIEW_SOURCE_MISMATCH\`): its preview build mode is Agent build, or previews are off."
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              echo "### Preview skipped" >> "$GITHUB_STEP_SUMMARY"
+              echo "$reason" >> "$GITHUB_STEP_SUMMARY"
+              echo "Preview skipped: $reason"
+              exit 0
+            fi
+            jq -er '.error | "Error: \(.code): \(.message)"' "$answer" 2>/dev/null || cat "$answer"
+            exit "$1"
+          }
+          nb-studio build status --app "$APP_ID" --repository "$REPOSITORY" --sha "$HEAD_SHA" --state building --logs "$LOGS" --json > "$answer" || refused $?
+          jq -r '.result.meta.message // empty' "$answer" 2>/dev/null || cat "$answer"
+          nb-studio app ensure "$APP_ID" --environment "$ENVIRONMENT" --repository "$REPOSITORY" --json > "$answer" || refused $?
+          jq -r '.result.meta.message // empty' "$answer" 2>/dev/null || cat "$answer"
+          echo "skip=false" >> "$GITHUB_OUTPUT"
 
       # The pnpm version is the repository's own `packageManager`.
+      - name: Set up pnpm
+        if: ${{ steps.gate.outputs.skip != 'true' && steps.studio.outputs.skip != 'true' }}
+        uses: pnpm/action-setup@v4
+        with:
+          package_json_file: nocobase3/package.json
+          run_install: false
+
       - name: Install dependencies
-        if: ${{ steps.gate.outputs.skip != 'true' }}
+        if: ${{ steps.gate.outputs.skip != 'true' && steps.studio.outputs.skip != 'true' }}
         working-directory: nocobase3
         run: pnpm install --frozen-lockfile
 
       # Builds the workspace packages the template depends on, then its client and server into dist/, with the
       # workspace packages vendored into dist/vendor. Leaves storage/exports/dist.tar.gz: dist/ and config.example.yml.
       - name: Build the deployment archive
-        if: ${{ steps.gate.outputs.skip != 'true' }}
+        if: ${{ steps.gate.outputs.skip != 'true' && steps.studio.outputs.skip != 'true' }}
         working-directory: nocobase3/${{ env.TEMPLATE }}
         run: pnpm build --target linux-x64 --tar
 
-      # The pull request's own App: Studio records the pull request as its source and removes it once it goes.
-      - name: Ensure the pull request's App
-        if: ${{ steps.gate.outputs.skip != 'true' }}
-        env:
-          NB_STUDIO_API_KEY: ${{ secrets.NB_STUDIO_API_KEY_NOCOBASE_V3 }}
-        run: nb-studio app ensure "$APP_ID" --environment "$ENVIRONMENT" --repository "$REPOSITORY"
-
       # Uploads the archive and deploys it; a protected environment asks its approvers instead.
       - name: Deploy
-        if: ${{ steps.gate.outputs.skip != 'true' }}
+        if: ${{ steps.gate.outputs.skip != 'true' && steps.studio.outputs.skip != 'true' }}
         env:
           NB_STUDIO_API_KEY: ${{ secrets.NB_STUDIO_API_KEY_NOCOBASE_V3 }}
         run: nb-studio deploy --app "$APP_ID" --repository "$REPOSITORY" --sha "$HEAD_SHA" --file "nocobase3/$TEMPLATE/storage/exports/dist.tar.gz"
 
       - name: Report the failure
-        if: ${{ failure() && steps.gate.outputs.skip == 'false' }}
+        if: ${{ failure() && steps.gate.outputs.skip == 'false' && steps.studio.outputs.skip != 'true' }}
         env:
           NB_STUDIO_API_KEY: ${{ secrets.NB_STUDIO_API_KEY_NOCOBASE_V3 }}
         run: nb-studio build status --app "$APP_ID" --repository "$REPOSITORY" --sha "$HEAD_SHA" --state failed --logs "$LOGS"
