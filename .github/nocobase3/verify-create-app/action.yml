@@ -27,7 +27,7 @@ runs:
           for (const required of ["@nocobase/create-app", "@nocobase/app-template-default"]) {
             if (!names.has(required)) throw new Error(`Missing required smoke package ${required}`);
           }
-          for (const excluded of ["@nocobase/app-template-examples", "@nocobase/app-template-hub"]) {
+          for (const excluded of ["@nocobase/app-template-hub"]) {
             if (names.has(excluded)) throw new Error(`Unexpected template package ${excluded}`);
           }
           console.log(`Testing pinned OSS source with Pro plugins; ${packages.length} local packages will be published.`);
@@ -125,7 +125,6 @@ runs:
         pnpm \
           --filter './packages/**' \
           --filter './vendor/nocobase3/packages/**' \
-          --filter '!@nocobase/app-template-examples' \
           --filter '!@nocobase/app-template-hub' \
           --recursive publish \
           --no-git-checks \
