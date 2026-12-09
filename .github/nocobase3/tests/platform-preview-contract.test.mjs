@@ -23,7 +23,9 @@ test('keeps the Bot dispatch protocol, platform identity and PR-only boundary', 
   assert.match(workflow, /APP_ID: multi-tenant-platform-app-pr-\$\{\{ inputs.pr_number \}\}/u);
   assert.match(workflow, /merge-pull-request: 'false'/u);
   for (const command of ['build status', 'deploy']) {
-    const lines = workflow.split('\n').filter((line) => line.includes(`run: nb-studio ${command}`));
+    const lines = workflow
+      .split('\n')
+      .filter((line) => line.trim().replace(/^run: /u, '').startsWith(`nb-studio ${command} `));
     assert.ok(lines.length);
     assert.ok(lines.every((line) => line.includes('--repository "$SOURCE_REPOSITORY" --sha "$HEAD_SHA"')));
   }

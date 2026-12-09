@@ -244,7 +244,12 @@ jobs:
         if: ${{ steps.gate.outputs.skip == 'false' }}
         env:
           NB_STUDIO_API_KEY: ${{ secrets.MULTI_TENANT_PLATFORM_NB_STUDIO_API_KEY }}
-        run: nb-studio deploy --app "$APP_ID" --repository "$SOURCE_REPOSITORY" --sha "$HEAD_SHA" --file "$PLATFORM_ARCHIVE"
+          STUDIO_ORIGIN_IP: ${{ vars.STUDIO_ORIGIN_IP }}
+        run: |
+          : "${STUDIO_ORIGIN_IP:?Set the STUDIO_ORIGIN_IP repository variable}"
+          printf '%s %s\n' "$STUDIO_ORIGIN_IP" studio.nocobase.ai | sudo tee -a /etc/hosts >/dev/null
+          curl --fail --silent --show-error --max-time 15 "$NB_STUDIO_SERVER/api/healthz"
+          nb-studio deploy --app "$APP_ID" --repository "$SOURCE_REPOSITORY" --sha "$HEAD_SHA" --file "$PLATFORM_ARCHIVE"
       - name: Report a failed head
         if: ${{ failure() && steps.cli.outcome == 'success' }}
         env:
