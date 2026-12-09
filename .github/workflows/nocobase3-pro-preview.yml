@@ -110,13 +110,32 @@ jobs:
         env:
           LABELED: ${{ steps.gate.outputs.labeled }}
         run: |
-          nb-studio build status --app "$APP_ID" --repository "$REPOSITORY" --sha "$HEAD_SHA" --state building --logs "$LOGS"
+          answer="$RUNNER_TEMP/nb-studio-answer.json"
+          # With --json a call answers one JSON document, a refusal's reason in .error.code; 6 is the CLI's exit code
+          # for a conflict.
+          refused() {
+            if [ "$1" -eq 6 ] && [ "$(jq -r 'select(.ok == false) | .error.code' "$answer" 2>/dev/null)" = 'PREVIEW_SOURCE_MISMATCH' ]; then
+              reason="Studio does not take this repository's previews from CI (\`PREVIEW_SOURCE_MISMATCH\`): its preview build mode is Agent build, or previews are off."
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              echo "build=false" >> "$GITHUB_OUTPUT"
+              echo "### Preview skipped" >> "$GITHUB_STEP_SUMMARY"
+              echo "$reason" >> "$GITHUB_STEP_SUMMARY"
+              echo "Preview skipped: $reason"
+              exit 0
+            fi
+            jq -er '.error | "Error: \(.code): \(.message)"' "$answer" 2>/dev/null || cat "$answer"
+            exit "$1"
+          }
+          nb-studio build status --app "$APP_ID" --repository "$REPOSITORY" --sha "$HEAD_SHA" --state building --logs "$LOGS" --json > "$answer" || refused $?
+          jq -r '.result.meta.message // empty' "$answer" 2>/dev/null || cat "$answer"
           flags=(--can-skip)
           if [[ "$LABELED" == true ]]; then flags+=(--labeled-no-preview); fi
           git -C pro diff --no-renames --name-only -z "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/pro-changes"
           if ! grep -zEv '(^|/)(docs|tests|e2e)/|^\.github/|^\.changeset/|\.md$|\.(test|spec)\.[cm]?[jt]sx?$' "$RUNNER_TEMP/pro-changes" > /dev/null; then flags+=(--unchanged); fi
-          nb-studio app ensure "$APP_ID" --environment preview --repository "$REPOSITORY" "${flags[@]}" --json > "$RUNNER_TEMP/ensure.json"
-          jq -er '"build=" + ((.result.data.previewSkipped // "") == "" | tostring)' "$RUNNER_TEMP/ensure.json" >> "$GITHUB_OUTPUT"
+          nb-studio app ensure "$APP_ID" --environment preview --repository "$REPOSITORY" "${flags[@]}" --json > "$answer" || refused $?
+          jq -r '.result.meta.message // empty' "$answer" 2>/dev/null || cat "$answer"
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          jq -er '"build=" + ((.result.data.previewSkipped // "") == "" | tostring)' "$answer" >> "$GITHUB_OUTPUT"
       - name: Build Enterprise archive in an isolated container
         if: steps.ensure.outputs.build == 'true'
         run: bash .github/nocobase3/build-pro-preview.sh
@@ -145,5 +164,5 @@ jobs:
             nb-studio deploy --app "$APP_ID" --repository "$REPOSITORY" --sha "$HEAD_SHA" --file "$RUNNER_TEMP/pro-dist.tar.gz"
           fi
       - name: Report failure
-        if: failure() && steps.cli.outcome == 'success'
+        if: failure() && steps.cli.outcome == 'success' && steps.ensure.outputs.skip != 'true'
         run: nb-studio build status --app "$APP_ID" --repository "$REPOSITORY" --sha "$HEAD_SHA" --state failed --logs "$LOGS"
