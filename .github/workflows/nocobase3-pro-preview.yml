@@ -50,7 +50,7 @@ jobs:
       HEAD_SHA: ${{ inputs.head_sha }}
       BASE_SHA: ${{ inputs.base_sha }}
       PR: ${{ inputs.pr_number }}
-      NB_STUDIO_SERVER: https://studio.v2.test.nocobase.com/main
+      NB_STUDIO_SERVER: ${{ vars.NB_STUDIO_URL }}
       NB_STUDIO_KEYCHAIN: "off"
       LOGS: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
@@ -85,7 +85,7 @@ jobs:
           target-branch: ${{ inputs.target_branch }}
           pr-number: ${{ inputs.pr_number }}
           skip-label: ${{ inputs.skip_label }}
-          merge-pull-request: 'false'
+          merge-pull-request: "false"
       - uses: actions/setup-node@v4
         if: steps.gate.outputs.eligible == 'true'
         with:
