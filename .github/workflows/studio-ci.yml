@@ -238,7 +238,14 @@ jobs:
         if: ${{ steps.gate.outputs.skip != 'true' }}
         env:
           NB_STUDIO_API_KEY: ${{ secrets.NB_STUDIO_API_KEY }}
-        run: nb-studio deploy --app "$APP_ID" --repository "$REPOSITORY" --sha "$HEAD_SHA" --file studio/storage/exports/dist.tar.gz
+          STUDIO_ORIGIN_IP: ${{ vars.STUDIO_ORIGIN_IP }}
+        run: |
+          # Preview archives can exceed the CDN request limit. Keep the Studio hostname for TLS and CLI authentication.
+          : "${STUDIO_ORIGIN_IP:?Set the STUDIO_ORIGIN_IP repository variable}"
+          printf '%s %s\n' "$STUDIO_ORIGIN_IP" studio.nocobase.ai | sudo tee -a /etc/hosts >/dev/null
+          archive=studio/storage/exports/dist.tar.gz
+          stat --printf='Preview archive: %s bytes\n' "$archive"
+          nb-studio deploy --app "$APP_ID" --repository "$REPOSITORY" --sha "$HEAD_SHA" --file "$archive"
 
       - name: Report the failure
         if: ${{ failure() }}
