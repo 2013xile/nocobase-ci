@@ -25,7 +25,9 @@ test('keeps the Bot dispatch protocol, sub-app identity and PR-only boundary', (
   assert.match(checkout, /submodules: false/u);
   assert.match(workflow, /uses: .\/.github\/nocobase3\/sub-app-checkout/u);
   for (const command of ['build status', 'deploy']) {
-    const lines = workflow.split('\n').filter((line) => line.includes(`run: nb-studio ${command}`));
+    const lines = workflow.split('\n').filter((line) =>
+      line.trim().startsWith(`run: nb-studio ${command} `) || line.trim().startsWith(`nb-studio ${command} `),
+    );
     assert.ok(lines.length);
     assert.ok(lines.every((line) => line.includes('--repository "$SOURCE_REPOSITORY" --sha "$HEAD_SHA"')));
   }
