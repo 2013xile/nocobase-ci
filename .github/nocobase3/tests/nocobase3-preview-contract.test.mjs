@@ -8,7 +8,8 @@ import test from 'node:test';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const workflow = readFileSync(path.join(root, '.github/workflows/nocobase3-preview.yml'), 'utf8');
-const proWorkflow = readFileSync(path.join(root, '.github/workflows/nocobase3-pro-ci.yml'), 'utf8');
+// The seven fields nocobase-bot sends to every workflow.
+const forwardedInputs = ['request_id', 'event_name', 'head_sha', 'base_sha', 'target_branch', 'pr_number', 'skip_label'];
 
 function job(id) {
   const start = workflow.indexOf(`\n  ${id}:\n`);
@@ -51,7 +52,7 @@ const checkouts = (id) =>
 
 test('takes the forwarded fields and a source selector that names only nocobase', () => {
   assert.match(workflow, /^run-name: nocobase3-preview:\$\{\{ inputs\.request_id \}\}$/mu);
-  assert.deepEqual(inputNames(workflow), ['source_repository', ...inputNames(proWorkflow)]);
+  assert.deepEqual(inputNames(workflow), ['source_repository', ...forwardedInputs]);
   assert.ok(workflow.includes('        options:\n          - nocobase\n        default: nocobase'));
 });
 

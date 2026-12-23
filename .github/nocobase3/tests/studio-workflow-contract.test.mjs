@@ -6,7 +6,8 @@ import test from 'node:test';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const workflow = readFileSync(path.join(root, '.github/workflows/studio-ci.yml'), 'utf8');
-const proWorkflow = readFileSync(path.join(root, '.github/workflows/nocobase3-pro-ci.yml'), 'utf8');
+// The seven fields nocobase-bot sends to every workflow.
+const forwardedInputs = ['request_id', 'event_name', 'head_sha', 'base_sha', 'target_branch', 'pr_number', 'skip_label'];
 
 // The check names nocobase-bot mirrors onto nocobase/studio from this workflow (STUDIO_CI_CHECK_NAMES there). The others
 // run in studio-quality.yml of the CI repository pool.
@@ -22,7 +23,7 @@ function job(id) {
 const dispatchInputs = (source) =>
   source.slice(source.indexOf('  workflow_dispatch:\n'), source.indexOf('\npermissions:\n'));
 
-test("takes Pro's dispatch inputs plus the optional head branch, and names its runs studio-ci", () => {
+test("takes the forwarded inputs plus the optional head branch, and names its runs studio-ci", () => {
   assert.match(workflow, /^run-name: studio-ci:\$\{\{ inputs\.request_id \}\}$/mu);
   const headRef = `      head_ref:
         description: The source pull request's head branch, or empty for a push.
@@ -31,7 +32,9 @@ test("takes Pro's dispatch inputs plus the optional head branch, and names its r
         type: string
 `;
   assert.ok(dispatchInputs(workflow).endsWith(headRef));
-  assert.equal(dispatchInputs(workflow).slice(0, -headRef.length), dispatchInputs(proWorkflow));
+  const forwarded = dispatchInputs(workflow).slice(0, -headRef.length);
+  assert.deepEqual([...forwarded.matchAll(/^      ([a-z_]+):$/gmu)].map((match) => match[1]), forwardedInputs);
+  assert.equal([...forwarded.matchAll(/^        required: true\n        type: string$/gmu)].length, forwardedInputs.length);
 });
 
 test('keeps only the check jobs that need its secrets, and their events', () => {
