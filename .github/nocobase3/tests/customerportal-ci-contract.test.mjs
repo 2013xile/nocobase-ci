@@ -6,7 +6,8 @@ import test from 'node:test';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const workflow = readFileSync(path.join(root, '.github/workflows/customerportal-ci.yml'), 'utf8');
-const proWorkflow = readFileSync(path.join(root, '.github/workflows/nocobase3-pro-ci.yml'), 'utf8');
+// The seven fields nocobase-bot sends to every workflow.
+const forwardedInputs = ['request_id', 'event_name', 'head_sha', 'base_sha', 'target_branch', 'pr_number', 'skip_label'];
 
 function job(id) {
   const start = workflow.indexOf(`\n  ${id}:\n`);
@@ -23,7 +24,7 @@ const inputNames = (source) => [
 
 test('takes exactly the seven forwarded fields and is named after the request', () => {
   assert.match(workflow, /^run-name: customerportal-ci:\$\{\{ inputs\.request_id \}\}$/mu);
-  assert.deepEqual(inputNames(workflow), inputNames(proWorkflow));
+  assert.deepEqual(inputNames(workflow), forwardedInputs);
 });
 
 test('has only the jobs nocobase-bot mirrors, each for its own event', () => {
